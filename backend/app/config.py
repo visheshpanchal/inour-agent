@@ -1,24 +1,62 @@
 from functools import lru_cache
+from urllib.parse import quote
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import Field
-
-
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        env_ignore_empty=True,
+    )
 
     app_name: str = "Inour Agent API"
     debug: bool = False
     cors_origins: list[str] = ["http://localhost:5173"]
 
-    # LLM Settings
-    llm_base_url: str = Field(..., env="LLM_BASE_URL")
-    llm_api_key: str = Field(..., env="LLM_API_KEY")
-    llm_provider: str = Field(..., env="LLM_PROVIDER")
-    llm_model_name: str = Field(..., env="LLM_MODEL_NAME")
+    # LLM
+    llm_base_url: str
+    llm_api_key: str
+    llm_provider: str
+    llm_model_name: str
 
+    # Postgres
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_user: str = "inour"
+    postgres_password: str = "inour"
+    postgres_db: str = "inour"
+
+    # Qdrant (vector database)
+    qdrant_host: str = "localhost"
+    qdrant_port: int = 6333
+    qdrant_api_key: str | None = None
+    qdrant_https: bool = False
+
+    # RustFS (S3-compatible object storage)
+    rustfs_endpoint: str = "http://localhost:9000"
+    rustfs_access_key: str = "inour"
+    rustfs_secret_key: str = "inour-dev-secret"
+    rustfs_bucket: str = "inour"
+    rustfs_region: str = "us-east-1"
+
+    def postgres_url(self, scheme: str) -> str:
+        user = quote(self.postgres_user, safe="")
+        password = quote(self.postgres_password, safe="")
+        return (
+            f"{scheme}://{user}:{password}@{self.postgres_host}:{self.postgres_port}"
+            f"/{self.postgres_db}"
+        )
+
+    @property
+    def database_url(self) -> str:
+        return self.postgres_url("postgresql+psycopg")
+
+    @property
+    def postgres_conninfo(self) -> str:
+        return self.postgres_url("postgresql")
 
 
 @lru_cache

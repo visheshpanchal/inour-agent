@@ -1,10 +1,12 @@
-from langchain_openai import ChatOpenAI
 from functools import lru_cache
+
+from langchain_openai import ChatOpenAI
+
 from .config import get_settings
 
 
 @lru_cache
-def get_chat_model():
+async def get_chat_model():
     settings = get_settings()
 
     if settings.llm_provider == "openrouter":
@@ -15,4 +17,3 @@ def get_chat_model():
         )
     else:
         raise Exception(f"Unkown Provider {settings.llm_provider}.")
-

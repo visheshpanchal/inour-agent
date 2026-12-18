@@ -18,6 +18,18 @@ from langchain_core.messages import AIMessage  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 from app.llm import get_chat_model  # noqa: E402
+from app.storage.database import get_engine, get_sessionmaker  # noqa: E402
+from app.storage.object_store import get_s3_client  # noqa: E402
+from app.storage.vector_store import get_qdrant_client  # noqa: E402
+
+CACHED_FACTORIES = (
+    get_settings,
+    get_chat_model,
+    get_engine,
+    get_sessionmaker,
+    get_s3_client,
+    get_qdrant_client,
+)
 
 
 @pytest.fixture
@@ -27,11 +39,11 @@ def anyio_backend():
 
 @pytest.fixture(autouse=True)
 def _clear_caches():
-    get_settings.cache_clear()
-    get_chat_model.cache_clear()
+    for factory in CACHED_FACTORIES:
+        factory.cache_clear()
     yield
-    get_settings.cache_clear()
-    get_chat_model.cache_clear()
+    for factory in CACHED_FACTORIES:
+        factory.cache_clear()
 
 
 @pytest.fixture
