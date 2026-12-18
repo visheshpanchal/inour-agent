@@ -18,14 +18,15 @@ def parse_sse(body: str) -> list[tuple[str, str]]:
 
 
 def test_health(client):
-    r = client.get("/api/health")
+    r = client.get("/api/v1/health")
     assert r.status_code == 200
     assert r.json() == {"status": "ok"}
 
 
-def test_chat_streams_tokens_then_done(client, fake_model):
+def test_chat_streams_tokens_then_done(auth_client, fake_model):
+    client = auth_client
     payload = {"messages": [{"role": "user", "content": "hi"}]}
-    with client.stream("POST", "/api/chat", json=payload) as r:
+    with client.stream("POST", "/api/v1/chat", json=payload) as r:
         assert r.status_code == 200
         assert r.headers["content-type"].startswith("text/event-stream")
         events = parse_sse("".join(r.iter_text()))
@@ -35,7 +36,9 @@ def test_chat_streams_tokens_then_done(client, fake_model):
     assert events[-1] == ("done", "{}")
 
 
-def test_chat_with_stubbed_stream(client, monkeypatch):
+def test_chat_with_stubbed_stream(auth_client, monkeypatch):
+    client = auth_client
+
     async def fake_stream(messages):
         assert messages[-1].content == "question"
         for chunk in ["a", 'b "quoted"', "\nc"]:
@@ -49,7 +52,7 @@ def test_chat_with_stubbed_stream(client, monkeypatch):
             {"role": "user", "content": "question"},
         ]
     }
-    with client.stream("POST", "/api/chat", json=payload) as r:
+    with client.stream("POST", "/api/v1/chat", json=payload) as r:
         events = parse_sse("".join(r.iter_text()))
 
     assert events == [
@@ -70,17 +73,22 @@ def test_chat_with_stubbed_stream(client, monkeypatch):
         {"messages": "hi"},
     ],
 )
-def test_chat_rejects_invalid_payload(client, payload):
-    assert client.post("/api/chat", json=payload).status_code == 422
+def test_chat_rejects_invalid_payload(auth_client, payload):
+    assert auth_client.post("/api/v1/chat", json=payload).status_code == 422
+
+
+def test_chat_requires_login(db_client):
+    payload = {"messages": [{"role": "user", "content": "hi"}]}
+    assert db_client.post("/api/v1/chat", json=payload).status_code == 401
 
 
 def test_chat_get_not_allowed(client):
-    assert client.get("/api/chat").status_code == 405
+    assert client.get("/api/v1/chat").status_code == 405
 
 
 def test_cors_allows_configured_origin(client):
     r = client.options(
-        "/api/chat",
+        "/api/v1/chat",
         headers={
             "Origin": "http://localhost:5173",
             "Access-Control-Request-Method": "POST",
@@ -92,7 +100,7 @@ def test_cors_allows_configured_origin(client):
 
 def test_cors_rejects_unknown_origin(client):
     r = client.options(
-        "/api/chat",
+        "/api/v1/chat",
         headers={"Origin": "http://evil.test", "Access-Control-Request-Method": "POST"},
     )
     assert "access-control-allow-origin" not in r.headers

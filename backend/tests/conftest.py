@@ -31,6 +31,8 @@ CACHED_FACTORIES = (
     get_qdrant_client,
 )
 
+NEW_USER = {"email": "Ada@Example.com", "name": "Ada", "password": "correct horse"}
+
 
 @pytest.fixture
 def anyio_backend():
@@ -60,3 +62,49 @@ def client():
 
     with TestClient(app) as c:
         yield c
+
+
+@pytest.fixture
+def db_sessionmaker(tmp_path):
+    """A fresh SQLite database per test, with every ORM table created."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    import app.models  # noqa: F401  (registers tables on Base.metadata)
+    from app.storage.database import Base
+
+    path = tmp_path / "test.db"
+    sync_engine = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(sync_engine)
+    sync_engine.dispose()
+
+    # NullPool: TestClient runs the app in its own event loop; never share connections.
+    engine = create_async_engine(f"sqlite+aiosqlite:///{path}", poolclass=NullPool)
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
+@pytest.fixture
+def db_client(db_sessionmaker):
+    """A TestClient whose requests use the per-test SQLite database."""
+    from app.main import app
+    from app.storage.database import get_db_session
+
+    async def override():
+        async with db_sessionmaker() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = override
+    try:
+        with TestClient(app) as c:
+            yield c
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+
+
+@pytest.fixture
+def auth_client(db_client):
+    """A client that is already registered and logged in as NEW_USER."""
+    r = db_client.post("/api/v1/auth/register", json=NEW_USER)
+    assert r.status_code == 201, r.text
+    return db_client

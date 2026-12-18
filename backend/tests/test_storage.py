@@ -151,7 +151,7 @@ def test_check_object_store(fake_s3):
     fake_s3.list_buckets.assert_called_once()
 
 
-# --- /api/health/services ---------------------------------------------------
+# --- /api/v1/health/services ---------------------------------------------------
 
 
 def _patch_checks(monkeypatch, *, fail: str | None = None):
@@ -176,7 +176,7 @@ def _patch_checks(monkeypatch, *, fail: str | None = None):
 
 def test_services_health_all_ok(client, monkeypatch):
     _patch_checks(monkeypatch)
-    res = client.get("/api/health/services")
+    res = client.get("/api/v1/health/services")
     assert res.status_code == 200
     assert res.json() == {
         "status": "ok",
@@ -187,7 +187,7 @@ def test_services_health_all_ok(client, monkeypatch):
 @pytest.mark.parametrize("failing", ["postgres", "qdrant", "rustfs"])
 def test_services_health_reports_failure(client, monkeypatch, failing):
     _patch_checks(monkeypatch, fail=failing)
-    res = client.get("/api/health/services")
+    res = client.get("/api/v1/health/services")
     assert res.status_code == 503
     body = res.json()
     assert body["status"] == "degraded"

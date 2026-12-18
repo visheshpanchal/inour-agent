@@ -52,7 +52,7 @@ describe('useChat', () => {
     ])
     expect(result.current.isStreaming).toBe(false)
     expect(streamAgent).toHaveBeenCalledWith(
-      '/api/chat',
+      '/chat',
       [{ role: 'user', content: 'hi' }],
       expect.any(AbortSignal),
     )
@@ -60,14 +60,14 @@ describe('useChat', () => {
 
   it('sends the whole history to a custom endpoint', async () => {
     streamAgent.mockImplementation(events({ type: 'token', text: 'A1' }))
-    const { result } = renderHook(() => useChat({ endpoint: '/api/other' }))
+    const { result } = renderHook(() => useChat({ endpoint: '/other' }))
 
     await act(() => result.current.send('Q1'))
     streamAgent.mockImplementation(events({ type: 'token', text: 'A2' }))
     await act(() => result.current.send('Q2'))
 
     expect(streamAgent).toHaveBeenLastCalledWith(
-      '/api/other',
+      '/other',
       [
         { role: 'user', content: 'Q1' },
         { role: 'assistant', content: 'A1' },

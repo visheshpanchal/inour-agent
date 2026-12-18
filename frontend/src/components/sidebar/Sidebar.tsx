@@ -1,14 +1,16 @@
-import { FolderOpen, PanelLeftClose, Plus, Settings, User } from 'lucide-react'
+import { FolderOpen, LogOut, PanelLeftClose, Plus, Settings } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { AGENTS } from '@/agents'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { useAuth } from '@/hooks/useAuth'
 import { useWorkspace } from '@/hooks/useWorkspace'
 import { cn } from '@/lib/utils'
 
 export function Sidebar() {
   const { agent, selectAgent, newChat, toggleSidebar } = useWorkspace()
+  const { user, logout } = useAuth()
 
   return (
     <div className="flex h-full flex-col text-sidebar-foreground">
@@ -51,15 +53,24 @@ export function Sidebar() {
         <SidebarItem icon={<Settings />}>Settings</SidebarItem>
         <div className="flex items-center gap-2 px-2 py-1.5">
           <Avatar size="sm">
-            <AvatarFallback>
-              <User className="size-3.5" />
-            </AvatarFallback>
+            <AvatarFallback className="text-xs">{initials(user?.name ?? '')}</AvatarFallback>
           </Avatar>
-          <span className="truncate text-sm">Guest</span>
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="truncate text-sm font-medium">{user?.name}</p>
+            <p className="truncate text-xs text-muted-foreground">{user?.email}</p>
+          </div>
+          <Button variant="ghost" size="icon-sm" onClick={() => void logout()} aria-label="Log out" title="Log out">
+            <LogOut />
+          </Button>
         </div>
       </footer>
     </div>
   )
+}
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean)
+  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts.at(-1)![0] : '')).toUpperCase() || '?'
 }
 
 export function SidebarSection({ title, children }: { title: string; children: ReactNode }) {

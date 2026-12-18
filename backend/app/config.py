@@ -3,6 +3,9 @@ from urllib.parse import quote
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Every HTTP route is served under this prefix, e.g. http://localhost:8000/api/v1/chat
+API_PREFIX = "/api/v1"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -15,6 +18,11 @@ class Settings(BaseSettings):
     app_name: str = "Inour Agent API"
     debug: bool = False
     cors_origins: list[str] = ["http://localhost:5173"]
+
+    # Auth (session cookie)
+    session_cookie_name: str = "inour_session"
+    session_ttl_days: int = 30
+    session_cookie_secure: bool = False
 
     # LLM
     llm_base_url: str

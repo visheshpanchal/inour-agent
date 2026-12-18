@@ -10,7 +10,7 @@ interface Options {
   onDisplay?: (item: DisplayItem) => void
 }
 
-export function useChat({ endpoint = '/api/chat', onDisplay }: Options = {}) {
+export function useChat({ endpoint = '/chat', onDisplay }: Options = {}) {
   const [messages, setMessages] = useState<Message[]>([])
   const [displays, setDisplays] = useState<DisplayItem[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
@@ -25,7 +25,7 @@ export function useChat({ endpoint = '/api/chat', onDisplay }: Options = {}) {
     async (text: string) => {
       const content = text.trim()
       if (!content || isStreaming) return
-
+        /* Send user context to backend */
       const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content }
       const assistantId = crypto.randomUUID()
       const history = [...messages, userMsg]

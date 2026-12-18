@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { defineAgent } from './agent'
 
 describe('defineAgent', () => {
-  const base = { id: 'x', name: 'Xavier', icon: Bot, endpoint: '/api/x' }
+  const base = { id: 'x', name: 'Xavier', icon: Bot, endpoint: '/x' }
 
   it('fills defaults from the agent name', () => {
     expect(defineAgent(base)).toEqual({

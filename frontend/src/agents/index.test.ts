@@ -21,7 +21,7 @@ describe('agents registry', () => {
   })
 
   it('tutor talks to the chat endpoint and offers suggestions', () => {
-    expect(tutorAgent.endpoint).toBe('/api/chat')
+    expect(tutorAgent.endpoint).toBe('/chat')
     expect(tutorAgent.suggestions.length).toBeGreaterThan(0)
   })
 })

@@ -10,7 +10,7 @@ from app.config import get_settings
 from app.storage.database import Base
 
 # Import every module that defines ORM models here, so autogenerate can see their tables:
-# import app.models  # noqa: F401
+import app.models  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

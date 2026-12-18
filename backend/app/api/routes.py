@@ -7,12 +7,13 @@ from fastapi.responses import JSONResponse
 from sse_starlette.sse import EventSourceResponse
 
 from app.agents.tutor.tutor import stream_reply
+from app.auth.dependencies import CurrentUser
 from app.schemas import ChatRequest
 from app.storage.database import check_database
 from app.storage.object_store import check_object_store
 from app.storage.vector_store import check_qdrant
 
-router = APIRouter(prefix="/api")
+router = APIRouter()
 
 
 @router.get("/health")
@@ -44,7 +45,7 @@ async def services_health() -> JSONResponse:
 
 
 @router.post("/chat")
-async def chat(req: ChatRequest) -> EventSourceResponse:
+async def chat(req: ChatRequest, _user: CurrentUser) -> EventSourceResponse:
     async def events():
         async for chunk in stream_reply(req.messages):
             yield {"event": "token", "data": json.dumps({"text": chunk})}

@@ -11,12 +11,12 @@ import { WorkspaceProvider } from './WorkspaceProvider'
 vi.mock('@/agents', () => {
   const Quiz = ({ item }: DisplayRendererProps<string>) => <p>quiz renderer: {item.data}</p>
   const agents = [
-    defineAgent({ id: 'tutor', name: 'Tutor', icon: GraduationCap, endpoint: '/api/chat' }),
+    defineAgent({ id: 'tutor', name: 'Tutor', icon: GraduationCap, endpoint: '/chat' }),
     defineAgent({
       id: 'quiz',
       name: 'Quizzer',
       icon: Bot,
-      endpoint: '/api/quiz',
+      endpoint: '/quiz',
       displayRenderers: { quiz: Quiz },
     }),
   ]
@@ -38,7 +38,7 @@ describe('WorkspaceProvider', () => {
     expect(result.current.chat.messages).toEqual([])
 
     await act(() => result.current.chat.send('again'))
-    expect(fetch).toHaveBeenLastCalledWith('/api/quiz', expect.anything())
+    expect(fetch).toHaveBeenLastCalledWith('/api/v1/quiz', expect.anything())
   })
 
   it('selecting the current agent does nothing', async () => {

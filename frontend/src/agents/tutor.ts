@@ -6,7 +6,7 @@ export const tutorAgent = defineAgent({
   name: 'Tutor',
   description: 'Explains step by step and checks your understanding',
   icon: GraduationCap,
-  endpoint: '/api/chat',
+  endpoint: '/chat',
   placeholder: 'Ask your tutor anything…',
   emptyTitle: 'What do you want to learn today?',
   suggestions: [

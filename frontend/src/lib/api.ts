@@ -1,7 +1,9 @@
+import { UNAUTHORIZED_EVENT } from '@/auth/context'
 import type { AgentEvent, DisplayItem } from '@/types/agent'
 import type { Message } from '@/types/chat'
 
-const API_BASE = import.meta.env.VITE_API_BASE ?? ''
+/** Root of the backend API. Endpoints like `/chat` and `/auth/me` are relative to it. */
+export const API_BASE = import.meta.env.VITE_API_BASE || '/api/v1'
 
 type Payload = Pick<Message, 'role' | 'content'>[]
 
@@ -18,8 +20,13 @@ export async function* streamAgent(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify({ messages }),
+    credentials: 'include',
     signal,
   })
+  if (res.status === 401) {
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+    throw new Error('Your session has expired. Please sign in again.')
+  }
   if (!res.ok || !res.body) throw new Error(`Chat request failed: ${res.status}`)
 
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
@@ -47,9 +54,9 @@ export async function* streamAgent(
   }
 }
 
-/** POST /api/chat and yield streamed text chunks from the SSE response. */
+/** POST /api/v1/chat and yield streamed text chunks from the SSE response. */
 export async function* streamChat(messages: Payload, signal?: AbortSignal): AsyncGenerator<string> {
-  for await (const ev of streamAgent('/api/chat', messages, signal)) {
+  for await (const ev of streamAgent('/chat', messages, signal)) {
     if (ev.type === 'token') yield ev.text
   }
 }
