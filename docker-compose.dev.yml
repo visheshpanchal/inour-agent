@@ -3,6 +3,7 @@
 # frontend run on the host as usual.
 #
 #   docker compose -f docker-compose.dev.yml up -d
+#   docker compose -f docker-compose.dev.yml --profile langfuse up -d   # + Langfuse
 #   docker compose -f docker-compose.dev.yml down        # stop
 #   docker compose -f docker-compose.dev.yml down -v     # stop + wipe data
 #
@@ -72,7 +73,150 @@ services:
       retries: 10
       start_period: 10s
 
+  # ---------------------------------------------------------------------------
+  # Langfuse (LLM observability) - opt-in: add `--profile langfuse`.
+  # UI: http://localhost:3000  (login with LANGFUSE_INIT_USER_EMAIL/PASSWORD)
+  #
+  # Reuses the Postgres above (separate `langfuse` schema, so Alembic never sees
+  # it) and RustFS (separate `langfuse` bucket). Adds ClickHouse (stock config)
+  # and Redis.
+  # ---------------------------------------------------------------------------
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.3.62.3-alpine
+    container_name: inour-clickhouse
+    profiles: [langfuse]
+    restart: unless-stopped
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clickhouse}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clickhouse}
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    # Not published on the host: only Langfuse talks to it.
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  redis:
+    image: redis:7-alpine
+    container_name: inour-redis
+    profiles: [langfuse]
+    restart: unless-stopped
+    # noeviction is required by Langfuse's BullMQ queues.
+    command: >
+      redis-server --requirepass ${REDIS_PASSWORD:-inour-dev-redis}
+      --maxmemory-policy noeviction
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $${REDIS_PASSWORD:-inour-dev-redis} --no-auth-warning ping | grep PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-inour-dev-redis}
+
+  # One-shot: creates the Langfuse bucket in RustFS, then exits.
+  langfuse-bucket:
+    # Reuses the RustFS image just for its curl (signs the request with SigV4).
+    image: rustfs/rustfs:latest
+    container_name: inour-langfuse-bucket
+    profiles: [langfuse]
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    entrypoint: ["sh", "-c"]
+    command:
+      - >
+        code=$$(curl -s -o /dev/null -w '%{http_code}' -X PUT
+        --aws-sigv4 aws:amz:us-east-1:s3 --user "$${RUSTFS_ACCESS_KEY}:$${RUSTFS_SECRET_KEY}"
+        http://rustfs:9000/$${LANGFUSE_BUCKET});
+        echo "create bucket $${LANGFUSE_BUCKET}: HTTP $$code";
+        [ "$$code" = 200 ] || [ "$$code" = 409 ]
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-inour}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-inour-dev-secret}
+      LANGFUSE_BUCKET: ${LANGFUSE_S3_BUCKET:-langfuse}
+    restart: "no"
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:4
+    container_name: inour-langfuse-worker
+    profiles: [langfuse]
+    restart: unless-stopped
+    depends_on: &langfuse-depends
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      langfuse-bucket:
+        condition: service_completed_successfully
+    environment: &langfuse-env
+      TELEMETRY_ENABLED: "false"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-inour}:${POSTGRES_PASSWORD:-inour}@postgres:5432/${POSTGRES_DB:-inour}?schema=langfuse
+      SALT: ${LANGFUSE_SALT:-inour-dev-salt}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      NEXTAUTH_URL: http://localhost:${LANGFUSE_PORT:-3000}
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-inour-dev-nextauth-secret}
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clickhouse}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clickhouse}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${REDIS_PASSWORD:-inour-dev-redis}
+      # Raw events + media go to RustFS. Media URLs are opened by the browser,
+      # so that endpoint must be the host-reachable one.
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: ${LANGFUSE_S3_BUCKET:-langfuse}
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://rustfs:9000
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: ${RUSTFS_ACCESS_KEY:-inour}
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${RUSTFS_SECRET_KEY:-inour-dev-secret}
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: ${LANGFUSE_S3_BUCKET:-langfuse}
+      LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: us-east-1
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://localhost:${RUSTFS_API_PORT:-9000}
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: ${RUSTFS_ACCESS_KEY:-inour}
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${RUSTFS_SECRET_KEY:-inour-dev-secret}
+      LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+      # Headless first-run setup: org, project, API keys and an admin user.
+      LANGFUSE_INIT_ORG_ID: inour
+      LANGFUSE_INIT_ORG_NAME: Inour
+      LANGFUSE_INIT_PROJECT_ID: inour-agent
+      LANGFUSE_INIT_PROJECT_NAME: inour-agent
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-inour-dev}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-inour-dev}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_INIT_USER_EMAIL:-admin@inour.local}
+      LANGFUSE_INIT_USER_NAME: admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_INIT_USER_PASSWORD:-inour-dev-password}
+
+  langfuse-web:
+    image: langfuse/langfuse:4
+    container_name: inour-langfuse-web
+    profiles: [langfuse]
+    restart: unless-stopped
+    depends_on: *langfuse-depends
+    environment: *langfuse-env
+    ports:
+      - "${LANGFUSE_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://$$(hostname -i):3000/api/public/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
 volumes:
   postgres_data:
   qdrant_data:
   rustfs_data:
+  clickhouse_data:

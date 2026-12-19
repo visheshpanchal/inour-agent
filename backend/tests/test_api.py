@@ -39,8 +39,9 @@ def test_chat_streams_tokens_then_done(auth_client, fake_model):
 def test_chat_with_stubbed_stream(auth_client, monkeypatch):
     client = auth_client
 
-    async def fake_stream(messages):
+    async def fake_stream(messages, *, user_id):
         assert messages[-1].content == "question"
+        assert user_id  # the logged-in user's id, for Langfuse traces
         for chunk in ["a", 'b "quoted"', "\nc"]:
             yield chunk
 
