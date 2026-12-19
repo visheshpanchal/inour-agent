@@ -1,12 +1,14 @@
 import { LoaderCircle } from 'lucide-react'
 import { useState, type ComponentProps, type FormEvent } from 'react'
+import { useLocation, useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuth } from '@/hooks/useAuth'
+import { paths } from '@/paths'
 
-type Mode = 'login' | 'register'
+export type AuthMode = 'login' | 'register'
 
 const MIN_PASSWORD_LENGTH = 8
 
@@ -27,10 +29,11 @@ const COPY = {
   },
 } as const
 
-/** Sign-in and sign-up form, shown instead of the app until there is a session. */
-export function AuthPage() {
+/** Sign-in (/login) and sign-up (/register). On success the router leads on (routes.tsx). */
+export function AuthPage({ mode }: { mode: AuthMode }) {
   const { login, register } = useAuth()
-  const [mode, setMode] = useState<Mode>('login')
+  const navigate = useNavigate()
+  const location = useLocation()
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const copy = COPY[mode]
@@ -58,7 +61,8 @@ export function AuthPage() {
   }
 
   function switchMode() {
-    setMode(mode === 'login' ? 'register' : 'login')
+    // Keep the state: it remembers which page to return to after signing in.
+    void navigate(mode === 'login' ? paths.register : paths.login, { replace: true, state: location.state })
     setError(null)
   }
 

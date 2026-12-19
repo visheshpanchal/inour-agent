@@ -6,7 +6,7 @@ from .config import get_settings
 
 
 @lru_cache
-async def get_chat_model():
+def get_chat_model():
     settings = get_settings()
 
     if settings.llm_provider == "openrouter":

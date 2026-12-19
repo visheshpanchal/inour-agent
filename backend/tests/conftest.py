@@ -1,6 +1,7 @@
 """Shared fixtures. Env vars are set before `app` is imported so tests never need a real .env."""
 
 import os
+import uuid
 
 os.environ.update(
     LLM_BASE_URL="http://llm.test/v1",
@@ -9,6 +10,7 @@ os.environ.update(
     LLM_MODEL_NAME="test-model",
     DEBUG="false",
     CORS_ORIGINS='["http://localhost:5173"]',
+    SYNC_AGENT_REGISTRY="false",
 )
 
 import pytest  # noqa: E402
@@ -72,11 +74,20 @@ def db_sessionmaker(tmp_path):
     from sqlalchemy.pool import NullPool
 
     import app.models  # noqa: F401  (registers tables on Base.metadata)
+    from app.models import AgentRegistry
     from app.storage.database import Base
 
     path = tmp_path / "test.db"
     sync_engine = create_engine(f"sqlite:///{path}")
     Base.metadata.create_all(sync_engine)
+    with sync_engine.begin() as conn:  # what sync_agent_registry does at startup
+        conn.execute(
+            AgentRegistry.__table__.insert(),
+            [
+                {"id": uuid.uuid4(), "agent_key": "tutor", "name": "Tutor", "visible": True},
+                {"id": uuid.uuid4(), "agent_key": "hidden", "name": "Hidden", "visible": False},
+            ],
+        )
     sync_engine.dispose()
 
     # NullPool: TestClient runs the app in its own event loop; never share connections.

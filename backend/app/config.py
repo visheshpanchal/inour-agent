@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     app_name: str = "Inour Agent API"
     debug: bool = False
     cors_origins: list[str] = ["http://localhost:5173"]
+    # Insert missing agents into the agent_registry table at startup.
+    sync_agent_registry: bool = True
 
     # Auth (session cookie)
     session_cookie_name: str = "inour_session"

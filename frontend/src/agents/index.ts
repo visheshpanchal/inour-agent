@@ -1,9 +1,12 @@
-import type { AgentDefinition } from '@/types/agent'
+import type { AnyAgentProfile } from '@/core/types'
 import { tutorAgent } from './tutor'
 
-/** Register new agents here. The first one is the default. */
-export const AGENTS: AgentDefinition[] = [tutorAgent]
+/**
+ * Register new agents here. `id` must match the agent's `agent_key` in the backend's
+ * agent registry (backend/app/agents/registry.py).
+ */
+export const AGENTS: AnyAgentProfile[] = [tutorAgent]
 
-export function getAgent(id: string): AgentDefinition {
-  return AGENTS.find((a) => a.id === id) ?? AGENTS[0]
+export function findAgent(id: string): AnyAgentProfile | undefined {
+  return AGENTS.find((a) => a.id === id)
 }

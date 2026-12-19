@@ -15,7 +15,7 @@ Answer user questions
 
 async def stream_reply(messages: list[ChatMessage]) -> AsyncIterator[str]:
     last = messages[-1].content
-    model = await get_chat_model()
+    model = get_chat_model()
 
     prompt = ChatPromptTemplate.from_messages([
         ("system", SYSTEM_PROMPT),
