@@ -8,6 +8,8 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.agents.tutor.tutor import stream_reply
 from app.auth.dependencies import CurrentUser
+from app.config import get_settings
+from app.observability import check_langfuse
 from app.schemas import ChatRequest
 from app.storage.database import check_database
 from app.storage.object_store import check_object_store
@@ -37,6 +39,8 @@ async def services_health() -> JSONResponse:
         "qdrant": await probe(check_qdrant),
         "rustfs": await probe(lambda: run_in_threadpool(check_object_store)),
     }
+    if get_settings().langfuse_enabled:
+        services["langfuse"] = await probe(lambda: run_in_threadpool(check_langfuse))
     healthy = all(status == "ok" for status in services.values())
     return JSONResponse(
         {"status": "ok" if healthy else "degraded", "services": services},
@@ -45,9 +49,9 @@ async def services_health() -> JSONResponse:
 
 
 @router.post("/chat")
-async def chat(req: ChatRequest, _user: CurrentUser) -> EventSourceResponse:
+async def chat(req: ChatRequest, user: CurrentUser) -> EventSourceResponse:
     async def events():
-        async for chunk in stream_reply(req.messages):
+        async for chunk in stream_reply(req.messages, user_id=str(user.id)):
             yield {"event": "token", "data": json.dumps({"text": chunk})}
         yield {"event": "done", "data": "{}"}
 

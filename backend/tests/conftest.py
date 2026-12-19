@@ -20,6 +20,7 @@ from langchain_core.messages import AIMessage  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 from app.llm import get_chat_model  # noqa: E402
+from app.observability import get_langfuse  # noqa: E402
 from app.storage.database import get_engine, get_sessionmaker  # noqa: E402
 from app.storage.object_store import get_s3_client  # noqa: E402
 from app.storage.vector_store import get_qdrant_client  # noqa: E402
@@ -31,6 +32,7 @@ CACHED_FACTORIES = (
     get_sessionmaker,
     get_s3_client,
     get_qdrant_client,
+    get_langfuse,
 )
 
 NEW_USER = {"email": "Ada@Example.com", "name": "Ada", "password": "correct horse"}
