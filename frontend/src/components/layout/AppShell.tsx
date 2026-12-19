@@ -1,17 +1,26 @@
-import { ChatWindow } from '@/components/chat/ChatWindow'
-import { DisplayPanel } from '@/components/display/DisplayPanel'
+import { Outlet } from 'react-router'
+import { PanelHost } from '@/components/output/PanelHost'
 import { Sidebar } from '@/components/sidebar/Sidebar'
 import { useWorkspace } from '@/hooks/useWorkspace'
+import { cn } from '@/lib/utils'
+
+const PANEL_WIDTH = {
+  side: 'w-[min(50%,48rem)]',
+  wide: 'w-[min(72%,80rem)]',
+  full: 'flex-1',
+} as const
 
 /**
- * The fixed three-column layout every agent uses:
- *   left = sidebar (navigation, projects, settings)
- *   middle = chat with the active agent
- *   right = display panel for what the agent produces (opens on demand)
- * Below md the sidebar overlays the chat; below lg the display panel covers it.
+ * The fixed layout every agent uses:
+ *   left = sidebar (projects and their agents)
+ *   middle = the route's screen: chat with the open agent, or the Inour home screen (routes.tsx)
+ *   right = the agent's output panel; its mode sets the width, 'full' replaces the chat
+ * Below md the sidebar overlays the chat; below lg the panel covers it.
  */
 export function AppShell() {
-  const { sidebarOpen, toggleSidebar, activeDisplay } = useWorkspace()
+  const { sidebarOpen, toggleSidebar, agent, activeDisplay, panelOpen, panelMode } = useWorkspace()
+  const showPanel = panelOpen && !!agent && (!!agent.output.Panel || !!activeDisplay)
+  const fullPanel = showPanel && panelMode === 'full'
 
   return (
     <div className="relative flex h-dvh overflow-hidden">
@@ -28,13 +37,18 @@ export function AppShell() {
         </>
       )}
 
-      <section className="min-w-0 flex-1">
-        <ChatWindow />
+      <section className={cn('min-w-0 flex-1', fullPanel && 'hidden')}>
+        <Outlet />
       </section>
 
-      {activeDisplay && (
-        <aside className="z-30 w-[min(50%,48rem)] shrink-0 border-l bg-background max-lg:fixed max-lg:inset-0 max-lg:w-full">
-          <DisplayPanel />
+      {showPanel && (
+        <aside
+          className={cn(
+            'z-30 shrink-0 border-l bg-background max-lg:fixed max-lg:inset-0 max-lg:w-full',
+            PANEL_WIDTH[panelMode],
+          )}
+        >
+          <PanelHost />
         </aside>
       )}
     </div>

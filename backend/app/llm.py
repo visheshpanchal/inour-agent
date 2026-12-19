@@ -1,5 +1,7 @@
-from langchain_openai import ChatOpenAI
 from functools import lru_cache
+
+from langchain_openai import ChatOpenAI
+
 from .config import get_settings
 
 
@@ -15,4 +17,3 @@ def get_chat_model():
         )
     else:
         raise Exception(f"Unkown Provider {settings.llm_provider}.")
-

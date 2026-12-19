@@ -1,5 +1,6 @@
 import Markdown from 'react-markdown'
-import type { DisplayRendererProps } from '@/types/agent'
+import { SandboxedApp } from '@/components/output/SandboxedApp'
+import type { DisplayRendererProps } from '@/core/types'
 
 export function MarkdownRenderer({ item }: DisplayRendererProps<string>) {
   return (
@@ -44,5 +45,31 @@ export function ImageRenderer({ item }: DisplayRendererProps<string | { src: str
     <div className="flex justify-center p-4">
       <img src={src} alt={alt || item.title} className="max-w-full rounded-lg" />
     </div>
+  )
+}
+
+interface AppData {
+  html?: string
+  src?: string
+  /** Handed to the page through the bridge. */
+  data?: unknown
+}
+
+/**
+ * A sandboxed HTML app that can talk back: `inour.send(text)` in the page sends a chat message
+ * to the agent. Every other action is ignored here; custom panels can handle more.
+ */
+export function AppRenderer({ item, api }: DisplayRendererProps<AppData>) {
+  return (
+    <SandboxedApp
+      title={item.title}
+      html={item.data.html}
+      src={item.data.src}
+      data={item.data.data}
+      onAction={(action) => {
+        const text = (action.payload as { text?: unknown } | undefined)?.text
+        if (action.type === 'send' && typeof text === 'string') api?.send(text)
+      }}
+    />
   )
 }

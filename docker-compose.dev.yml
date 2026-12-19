@@ -1,0 +1,78 @@
+# Local development infrastructure for Inour Agent.
+# Runs only the backing services (Postgres, Qdrant, RustFS); the backend and
+# frontend run on the host as usual.
+#
+#   docker compose -f docker-compose.dev.yml up -d
+#   docker compose -f docker-compose.dev.yml down        # stop
+#   docker compose -f docker-compose.dev.yml down -v     # stop + wipe data
+#
+# Every value below can be overridden from the shell or a root-level .env file.
+# The defaults are for local development only; do not reuse them anywhere else.
+
+name: inour-agent-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: inour-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-inour}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-inour}
+      POSTGRES_DB: ${POSTGRES_DB:-inour}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: inour-qdrant
+    restart: unless-stopped
+    environment:
+      # Optional: set QDRANT_API_KEY to require an api-key header on requests.
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}
+    ports:
+      - "${QDRANT_HTTP_PORT:-6333}:6333" # REST API + dashboard at /dashboard
+      - "${QDRANT_GRPC_PORT:-6334}:6334" # gRPC
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      # The image has no curl/wget, so probe the port with bash.
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: inour-rustfs
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-inour}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-inour-dev-secret}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_CONSOLE_ADDRESS: 0.0.0.0:9001
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "${RUSTFS_API_PORT:-9000}:9000" # S3 API
+      - "${RUSTFS_CONSOLE_PORT:-9001}:9001" # Web console
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  postgres_data:
+  qdrant_data:
+  rustfs_data:

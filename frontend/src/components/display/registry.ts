@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from 'react'
-import type { DisplayItem, DisplayRenderer } from '@/types/agent'
+import type { DisplayItem, DisplayRenderer, PanelApi } from '@/core/types'
 import {
+  AppRenderer,
   CodeRenderer,
   HtmlRenderer,
   ImageRenderer,
@@ -14,6 +15,7 @@ export const BUILTIN_RENDERERS: Record<string, DisplayRenderer> = {
   json: JsonRenderer,
   html: HtmlRenderer,
   image: ImageRenderer,
+  app: AppRenderer,
 }
 
 /** Agent-specific renderers win over built-ins; unknown kinds fall back to JSON. */
@@ -28,6 +30,10 @@ export function resolveRenderer(
 export function renderDisplay(
   item: DisplayItem,
   agentRenderers?: Record<string, DisplayRenderer>,
+  api?: PanelApi,
 ): ReactNode {
-  return createElement(resolveRenderer(item.kind, agentRenderers), { key: item.id, item })
+  return createElement(resolveRenderer(item.kind, agentRenderers), { key: item.id, item, api })
 }
+
+/** Kinds that fill the whole panel instead of scrolling. */
+export const FULL_BLEED_KINDS = new Set(['html', 'app'])

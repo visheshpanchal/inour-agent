@@ -1,10 +1,14 @@
-import { AppShell } from '@/components/layout/AppShell'
-import { WorkspaceProvider } from '@/workspace/WorkspaceProvider'
+import { BrowserRouter } from 'react-router'
+import { AuthProvider } from '@/auth/AuthProvider'
+import { AppRoutes } from '@/routes'
 
+/** The router, then the session, then the screens (see routes.tsx). */
 export default function App() {
   return (
-    <WorkspaceProvider>
-      <AppShell />
-    </WorkspaceProvider>
+    <BrowserRouter>
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    </BrowserRouter>
   )
 }
