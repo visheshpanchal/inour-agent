@@ -1,0 +1,30 @@
+name: Branch policy
+
+# Only `develop` may be merged into `main`. GitHub rulesets cannot restrict the source branch of
+# a pull request, so this check does it: make "Only develop can merge into main" a required
+# status check in main's ruleset.
+on:
+  pull_request:
+    branches: [main]
+    # `edited` re-runs the check when a PR's base branch is changed to main.
+    types: [opened, synchronize, reopened, edited]
+
+permissions: {}
+
+jobs:
+  source-branch:
+    name: Only develop can merge into main
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the source branch
+        # Branch names come from the PR author: pass them through env, never inline in the script.
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REF" != "develop" ] || [ "$HEAD_REPO" != "$THIS_REPO" ]; then
+            echo "::error::Pull requests into main must come from this repository's develop branch (this one is from $HEAD_REPO:$HEAD_REF). Merge into develop first."
+            exit 1
+          fi
+          echo "Source branch is develop: OK"
