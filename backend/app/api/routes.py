@@ -1,4 +1,3 @@
-import json
 from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter

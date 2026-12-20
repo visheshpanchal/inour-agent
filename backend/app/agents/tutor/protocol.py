@@ -9,7 +9,8 @@ from app.agui.messages import to_langchain_messages
 
 async def run(ctx: RunContext) -> AsyncIterator[BaseEvent]:
     chat = TextMessageStream()
-    async for output in tutor.respond(to_langchain_messages(ctx.messages)):
+    user_id = str(ctx.user_id) if ctx.user_id else None
+    async for output in tutor.respond(to_langchain_messages(ctx.messages), user_id=user_id):
         match output:
             case tutor.TextDelta(text=text):
                 for event in chat.delta(text):

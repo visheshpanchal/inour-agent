@@ -1,5 +1,7 @@
 """The tutor: the plain agent (tutor.py) and its AG-UI emitter (protocol.py)."""
 
+import uuid
+
 import pytest
 from ag_ui.core import AssistantMessage, EventType, RunAgentInput, UserMessage
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -53,6 +55,13 @@ async def test_respond_sends_system_prompt_and_full_history(monkeypatch):
     assert prompt[-1].content == "new question"
 
 
+async def test_respond_traces_the_run_in_langfuse_under_the_user(fake_model, monkeypatch):
+    calls = []
+    monkeypatch.setattr(tutor, "langfuse_config", lambda **kw: calls.append(kw) or {})
+    _ = [o async for o in tutor.respond([HumanMessage(content="hi")], user_id="u1")]
+    assert calls == [{"trace_name": "tutor", "user_id": "u1", "tags": ["tutor"]}]
+
+
 # --- protocol.py: AG-UI emitter -------------------------------------------------------------
 
 
@@ -77,17 +86,25 @@ async def test_protocol_streams_one_chat_message(fake_model):
 async def test_protocol_passes_ag_ui_history_to_the_agent(monkeypatch):
     seen = []
 
-    async def fake_respond(history):
+    async def fake_respond(history, *, user_id):
         seen.extend(history)
+        seen.append(user_id)
         yield tutor.TextDelta("ok")
 
     monkeypatch.setattr(tutor, "respond", fake_respond)
-    _ = [e async for e in protocol.run(ctx_with([UserMessage(id="u", content="hi")]))]
-    assert [(m.type, m.content) for m in seen] == [("human", "hi")]
+    ctx = ctx_with([UserMessage(id="u", content="hi")])
+    _ = [e async for e in protocol.run(ctx)]
+    assert [(m.type, m.content) for m in seen[:-1]] == [("human", "hi")]
+    assert seen[-1] is None  # no user on this context
+
+    ctx.user_id = uuid.UUID(int=7)
+    seen.clear()
+    _ = [e async for e in protocol.run(ctx)]
+    assert seen[-1] == str(uuid.UUID(int=7))
 
 
 async def test_protocol_rejects_unmapped_outputs(monkeypatch):
-    async def fake_respond(history):
+    async def fake_respond(history, *, user_id):
         yield tutor.TextDelta("partial")
         yield object()
 

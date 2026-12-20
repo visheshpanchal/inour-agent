@@ -5,6 +5,7 @@ from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.output_parsers import StrOutputParser
 
 from app.observability import langfuse_config
+
 from ...llm import get_chat_model
 
 SYSTEM_PROMPT = """
@@ -24,12 +25,17 @@ class TextDelta:
 type TutorOutput = TextDelta
 
 
-async def respond(history: Sequence[BaseMessage], user_id: str) -> AsyncIterator[TutorOutput]:
-    """Answer the latest message, with the whole conversation as context."""
+async def respond(
+    history: Sequence[BaseMessage], *, user_id: str | None = None
+) -> AsyncIterator[TutorOutput]:
+    """Answer the latest message, with the whole conversation as context.
+
+    The run is traced in Langfuse (when enabled) under the user's id.
+    """
     chain = get_chat_model() | StrOutputParser()
     config = langfuse_config(trace_name="tutor", user_id=user_id, tags=["tutor"])
+    prompt = [SystemMessage(content=SYSTEM_PROMPT), *history]
 
-    async for chunk in chain.astream_events([SystemMessage(content=SYSTEM_PROMPT), *history], version="v2", config=config):
-        if chunk["event"] == "on_chat_model_stream":
-            yield TextDelta(chunk["data"]["chunk"].content)
-
+    async for event in chain.astream_events(prompt, version="v2", config=config):
+        if event["event"] == "on_chat_model_stream":
+            yield TextDelta(event["data"]["chunk"].content)
