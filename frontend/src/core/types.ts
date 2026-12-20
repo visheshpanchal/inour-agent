@@ -2,6 +2,7 @@
  * The agent contract. An agent is a profile that fills three slots: input, output and config.
  * The shell (sidebar, chat, panel frame) and the transport are shared; agents never touch them.
  */
+import type { Event, RunAgentInput } from '@ag-ui/core'
 import type { LucideIcon } from 'lucide-react'
 import type { ComponentType } from 'react'
 import type { UserAgent } from '@/types/project'
@@ -36,8 +37,11 @@ export type MessagePart =
   | { type: 'display'; id: string }
   | { type: 'file'; name: string; size: number; mime: string }
   | { type: 'audio'; size: number; mime: string }
-  /** Anything agent-specific; drawn by the profile's `output.parts[name]`. */
-  | { type: 'custom'; name: string; data: unknown }
+  /**
+   * Anything agent-specific; drawn by the profile's `output.parts[name]`.
+   * `id` lets a streamed part be found again and updated in place (`upsertPart`).
+   */
+  | { type: 'custom'; name: string; data: unknown; id?: string }
 
 export interface Message {
   id: string
@@ -53,14 +57,11 @@ export interface ChatState {
 // --- Stream events ----------------------------------------------------------------------------
 
 /**
- * What the transport yields. Output parsers only ever see these, never the wire format,
- * so a new streaming format changes the transport, not the agents.
+ * What the transport yields: an AG-UI event (docs/ag-ui-protocol.md). The run's lifecycle
+ * (RUN_FINISHED, RUN_ERROR) is handled by the transport, so parsers never see those two.
+ * TEXT_MESSAGE_* is chat text; CUSTOM is the agent's own output, routed by its parser.
  */
-export type AgentEvent =
-  | { type: 'text'; text: string }
-  | { type: 'display'; item: DisplayItem }
-  /** Any event the transport has no dedicated type for. */
-  | { type: 'custom'; name: string; data: unknown }
+export type AgentEvent = Event
 
 // --- Input ------------------------------------------------------------------------------------
 
@@ -89,13 +90,19 @@ export interface InputContext<TConfig> {
   /** The conversation before this send. */
   history: Message[]
   config: TConfig
+  /** The conversation this run belongs to (the user agent's thread). */
+  threadId: string
+  /** This turn; new for every send. */
+  runId: string
+  /** The id the new user message has in the chat (and must have in `messages`). */
+  userMessageId: string
 }
 
-/** Turns the user's input into the request body for the agent's endpoint. */
+/** Turns the user's input into the AG-UI request body for the run. */
 export type InputParser<TConfig> = (
   input: UserInput,
   ctx: InputContext<TConfig>,
-) => unknown | Promise<unknown>
+) => RunAgentInput | Promise<RunAgentInput>
 
 export interface InputComponentProps {
   capabilities: InputCapabilities
@@ -175,8 +182,6 @@ export interface AgentProfile<TConfig = Record<string, unknown>> {
   name: string
   description: string
   icon: LucideIcon
-  /** Streaming endpoint, relative to the API base. */
-  endpoint: string
 
   input: {
     /** What the default input bar offers; may depend on config (e.g. a voice-mode switch). */

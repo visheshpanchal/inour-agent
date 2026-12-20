@@ -62,7 +62,7 @@ flowchart TD
     end
 
     subgraph Core["Agent engine (src/core) — no UI"]
-        Engine[useAgentChat] --> Transport[transport.streamAgent]
+        Engine[useAgentChat] --> Transport[transport.streamRun]
         Engine --> Reducers[chatState]
         Define[defineAgent]
         Bridge[bridge]
@@ -216,7 +216,7 @@ components use: everything is read through `useWorkspace()`. It holds:
 
 | Name           | Where                         | What it is                                                             |
 | -------------- | ----------------------------- | ---------------------------------------------------------------------- |
-| `AgentProfile` | `src/agents/*.ts`             | The **definition**: UI, parsers, endpoint. Code, one per agent type.   |
+| `AgentProfile` | `src/agents/*.ts`             | The **definition**: UI, parsers, renderers. Code, one per agent type.  |
 | `UserAgent`    | backend `/agents`, `types/project.ts` | An **instance** a user added to a project. Data, many per type. |
 
 They are joined by **`agent_key`**: `UserAgent.agent_key === AgentProfile.id === AgentSpec.agent_key`
@@ -282,22 +282,22 @@ sequenceDiagram
     participant Engine as useAgentChat
     participant Profile as AgentProfile
     participant T as transport
-    participant BE as Backend endpoint
+    participant BE as Backend /agents/{id}/run
 
     UI->>Engine: send(UserInput {text, files, audio})
     Engine->>Engine: add user message + empty assistant message
-    Engine->>Profile: input.parse(input, {history, config})
-    Profile-->>Engine: request body
-    Engine->>T: streamAgent(profile.endpoint, body, abortSignal)
-    T->>BE: POST (Accept: text/event-stream)
-    loop each SSE frame
-        BE-->>T: event: token / display / <custom>
-        T-->>Engine: AgentEvent
+    Engine->>Profile: input.parse(input, {history, config, threadId, runId, userMessageId})
+    Profile-->>Engine: RunAgentInput (AG-UI request body)
+    Engine->>T: streamRun(userAgent.id, body, abortSignal)
+    T->>BE: POST /agents/{id}/run (Accept: text/event-stream)
+    loop each SSE frame (data: AG-UI event)
+        BE-->>T: TEXT_MESSAGE_* / CUSTOM / …
+        T-->>Engine: AgentEvent (the AG-UI event)
         Engine->>Profile: output.parse(state, event, {messageId, config})
         Profile-->>Engine: next ChatState
         Engine->>Engine: commit → re-render; new/changed displays → onDisplay
     end
-    BE-->>T: event: done
+    BE-->>T: RUN_FINISHED (or RUN_ERROR → error)
 ```
 
 Details worth knowing:
@@ -312,60 +312,47 @@ Details worth knowing:
 
 ## 8. The wire format (frontend ↔ backend)
 
-`src/core/transport.ts` is the **only** file that knows the wire format. It parses SSE frames into
-normalised `AgentEvent`s, so agents' output parsers never see raw SSE.
+The wire format is the **AG-UI protocol**. The full contract (endpoint, ids, events, custom
+events, backend and frontend guides) is in [`docs/ag-ui-protocol.md`](../ag-ui-protocol.md).
+In short:
 
-| SSE `event:` | `data:`                             | Becomes `AgentEvent`                       |
-| ------------ | ----------------------------------- | ------------------------------------------ |
-| `token`      | `{"text": "..."}`                   | `{ type: 'text', text }`                   |
-| `display`    | `DisplayItem` `{id, kind, title, data}` | `{ type: 'display', item }`            |
-| `done`       | anything                            | ends the stream                            |
-| any other    | JSON                                | `{ type: 'custom', name, data }`           |
-
-The backend today emits `token` and `done` (`backend/app/api/routes.py`). To support another
-streaming format, change `transport.ts` only.
+- Each send is one run: `POST /api/v1/agents/{agent_id}/run` with an AG-UI `RunAgentInput`
+  (`threadId` = the agent's thread, a new `runId`, the chat text history). The default input
+  parser builds it.
+- The response is SSE, one AG-UI event per `data:` frame. `src/core/transport.ts` is the
+  **only** file that reads it. It yields AG-UI events (types from `@ag-ui/core`), ends on
+  `RUN_FINISHED`, and throws on `RUN_ERROR`.
 
 ### Two outputs: the chat and the output panel
 
-One reply stream carries two kinds of output, and the frontend sends each to its own place:
-
 ```
-Backend SSE stream (one reply)
+One run (AG-UI events)
    │
-   ├─ event: token   {"text": "..."}          ──► Chat panel: talking with the user.
-   │                                               Text streams into the assistant message.
+   ├─ TEXT_MESSAGE_*            ──► Chat panel, always. Text streams into the assistant message.
+   │                                (defaultOutputParse, every agent)
    │
-   ├─ event: display {id, kind, title, data}  ──► Output panel: the work itself.
-   │                                               Opens the panel on the item, and adds a chip
-   │                                               to the chat message that reopens it.
-   │
-   └─ event: done                             ──► End of the reply.
+   └─ CUSTOM <name>…            ──► Chat panel or output panel: the agent's own output parser
+                                    decides, per name.
 ```
 
-- Both can come in the same reply, mixed in any order. Sending a `display` with an `id` that was
-  already sent **updates that item in place**, so a document or an app's data can grow while it streams.
+- Text and custom events can come in the same reply, mixed in any order.
+- An output-panel item streams as `<name>.start` / `.delta` / `.end`, with its `id` in every event;
+  `panelItem(name)` in `src/core/customEvents.ts` handles that (it opens the panel on the item and
+  adds a chip to the chat message that reopens it). A chat card is `chatPart(name)`.
 - The panel picks a renderer from `kind` (`markdown`, `code`, `json`, `html`, `image`, `app`, or the
   agent's own; see §10). An `app` can talk back: `inour.send(text)` in the page sends a chat message.
-- **Status:** the frontend supports both and tests them (`tests/App.test.tsx`,
-  `tests/core/transport.test.ts`). The backend's `/chat` sends only `token` today, so the panel
-  stays unused until an agent also emits `display`:
-
-  ```python
-  yield {"event": "token",   "data": json.dumps({"text": "Here is your quiz:"})}
-  yield {"event": "display", "data": json.dumps(
-      {"id": "quiz-1", "kind": "markdown", "title": "Quiz", "data": "1. What is 2+2?"})}
-  yield {"event": "done",    "data": "{}"}
-  ```
+- **Status:** no agent emits custom events yet, so the panel stays unused until one does. The
+  panel machinery is tested with test agents (`tests/App.test.tsx`, `tests/core/customEvents.test.ts`).
 
 **Changing how output is routed or shown:**
 
 | To change                                                    | Edit                                                                 | Affects      |
 | ------------------------------------------------------------ | -------------------------------------------------------------------- | ------------ |
-| Show a new kind of item in the panel (e.g. a chart)          | the agent's `output.renderers` (`{ chart: ChartRenderer }`); the backend sends `kind: "chart"` | one agent |
-| Show a new widget inside the chat (e.g. a quiz card)         | the backend sends a custom event; the agent's `output.parse` adds a `custom` part, drawn by `output.parts` (§9) | one agent |
-| Route output differently (some text to the panel, a display only in the chat) | the agent's own `output.parse`: it sees every event and decides | one agent |
+| Show a new kind of item in the panel (e.g. a chart)          | the agent's `output.renderers` (`{ chart: ChartRenderer }`), and `panelItem(name, { kind: 'chart' })` in its parser | one agent |
+| Show a new widget inside the chat (e.g. a quiz card)         | the backend sends a custom event; the agent's parser uses `chatPart(name)`, drawn by `output.parts` (§9) | one agent |
+| Route a custom event to the other panel                      | the agent's own `output.parse` (`outputParser(...)`): it decides per event name | one agent |
 | Replace the whole output panel (layout, tabs, a browser view) | the agent's `output.Panel`, and `panelMode` for its width           | one agent    |
-| Change the event names or the streaming protocol (e.g. AG-UI) | `core/transport.ts` only                                            | all agents   |
+| Change the streaming protocol                                | `core/transport.ts` (and the default parsers)                        | all agents   |
 | Change the default routing or built-in renderers             | `defaultOutputParse` / `components/display/registry.ts`              | all agents   |
 
 ## 9. Chat state model
@@ -380,16 +367,14 @@ MessagePart = text | display (chip linking to a DisplayItem) | file | audio | cu
   widgets (`custom` parts, drawn by `profile.output.parts[name]`).
 - **Displays** are items for the output panel. Upserting the same `id` updates in place, so an agent
   can stream a growing document or update an app's data.
-- `src/core/chatState.ts` holds pure, immutable reducers (`appendText`, `addPart`, `showDisplay`,
-  `upsertDisplay`, `removeDisplay`, `userMessage`). An agent's custom `output.parse` handles its
-  extra events and falls back to `defaultOutputParse` for the rest:
+- `src/core/chatState.ts` holds pure, immutable reducers (`appendText`, `addPart`, `upsertPart`,
+  `showDisplay`, `upsertDisplay`, `appendToDisplay`, `removeDisplay`, `userMessage`). An agent's
+  output parser handles its own custom events and falls back to `defaultOutputParse` for the rest;
+  `outputParser(...)` from `src/core/customEvents.ts` does that wiring:
 
 ```ts
 output: {
-  parse: (state, event, ctx) =>
-    event.type === 'custom' && event.name === 'quiz'
-      ? addPart(state, ctx.messageId, { type: 'custom', name: 'quiz', data: event.data })
-      : defaultOutputParse(state, event, ctx),
+  parse: outputParser(panelItem('lesson', { kind: 'markdown' }), chatPart('quiz')),
   parts: { quiz: QuizCard },
 }
 ```
@@ -430,8 +415,9 @@ cookies, storage or DOM. It talks to the app only through `postMessage` messages
 
 ## 11. Adding a new agent
 
-1. **Backend**: implement the agent and its streaming endpoint, and add an `AgentSpec("my_key", …)`
-   to `backend/app/agents/registry.py` (synced to the `agent_registry` table at startup).
+1. **Backend**: the plain agent and its AG-UI `protocol.py`, plus an `AgentSpec("my_key", …,
+   runner=…)` in `backend/app/agents/registry.py` (see `docs/ag-ui-protocol.md` §6, §8). Every
+   agent runs at `POST /agents/{id}/run`; the frontend needs no endpoint.
 2. **Frontend profile**: create `src/agents/myAgent.ts`:
 
    ```ts
@@ -440,12 +426,15 @@ cookies, storage or DOM. It talks to the app only through `postMessage` messages
      name: 'My agent',
      description: 'Shown in the agent picker',
      icon: Sparkles,
-     endpoint: '/my-agent/chat',   // relative to API_BASE (/api/v1)
      input: {
        capabilities: (cfg) => ({ files: { accept: ['application/pdf'] }, audio: cfg.voice ? {} : undefined }),
        parse: myInputParser,       // required once files/audio are enabled
      },
-     output: { renderers: { chart: ChartRenderer }, panelMode: 'wide' },
+     output: {
+       parse: outputParser(panelItem('chart', { kind: 'chart' })),   // its custom events
+       renderers: { chart: ChartRenderer },
+       panelMode: 'wide',
+     },
      config: { defaults: { voice: false }, Panel: MySettings },
    })
    ```
@@ -465,7 +454,8 @@ capabilities, panelMode) → parsers → renderers / part renderers → whole `i
 - `tests/setup.ts`: jest-dom matchers, cleanup, resets both stores, localStorage and the URL (back
   to `/`) after every test, and jsdom shims (`matchMedia` defaults to mobile,
   `ResizeObserver`, `scrollIntoView`, `getAnimations`).
-- `tests/helpers/sse.ts` (import as `@tests/helpers/sse`): `sse()` frame builder, `sseResponse()`,
+- `tests/helpers/sse.ts` (import as `@tests/helpers/sse`): AG-UI frame builders (`frame()`, `text()`,
+  `custom()`, `finished()`, `runError()`), `sseResponse()`,
   `jsonResponse()`, fixtures (`TEST_USER`, `TEST_PROJECT`, `TEST_AGENT`), an in-memory
   `fakeProjectsApi()`, and `mockFetch()` which stubs `fetch` so the app starts signed in with one
   project holding a Tutor.
@@ -488,15 +478,6 @@ capabilities, panelMode) → parsers → renderers / part renderers → whole `i
   sidebar and opens the Home screen instead of a chat. The picker lists frontend agents, ignoring the
   backend `visible` flag.
 - **Tutor is text-only**: the backend accepts no attachments yet, so `defaultInputParse` rejects them.
-- **The output panel is unused by the backend**: no agent emits `display` yet (§8).
-- **Planned move to AG-UI.** When the backend switches to the AG-UI protocol, the frontend needs:
-  - an AG-UI adapter in `core/transport.ts`, mapping e.g. `TEXT_MESSAGE_CONTENT` → text,
-    `RUN_FINISHED` → end, and `RUN_ERROR` → error;
-  - an AG-UI request body (`threadId`, `runId`, messages with ids, …) in place of `defaultInputParse`;
-  - support in `useAgentChat` for several assistant messages per run, tracked by `messageId`.
-
-  AG-UI has no event for output-panel content, so backend and frontend must agree on one first:
-  a `CUSTOM` event named `display` (closest to today), a tool call such as `show_display`, or shared
-  state (`STATE_SNAPSHOT` / `STATE_DELTA`) drawn by the panel.
-- The sidebar's **Settings** item has no action yet; `EmptyState`'s fallback suggestions are
-  Tutor-specific.
+- **No agent emits custom events yet**, so the output panel is unused in practice (§8).
+- **One assistant message per run.** All chat text of a run streams into one assistant bubble;
+  AG-UI `messageId`s (several messages in one run) are not tracked separately yet.

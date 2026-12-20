@@ -179,7 +179,7 @@ describe('auth flow', () => {
       '/api/v1/auth/me': () => jsonResponse(TEST_USER),
       '/api/v1/projects': () => jsonResponse([TEST_PROJECT]),
       '/api/v1/agents': () => jsonResponse([TEST_AGENT]),
-      '/api/v1/chat': () => sseResponse([], { status: 401 }),
+      '/api/v1/agents/a1/run': () => sseResponse([], { status: 401 }),
     })
     const user = userEvent.setup()
     render(<App />)

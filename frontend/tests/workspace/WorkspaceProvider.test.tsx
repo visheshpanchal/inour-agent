@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '@/auth/AuthProvider'
 import type { ConfigPanelProps, DisplayRendererProps, PanelProps } from '@/core/types'
 import { useWorkspace } from '@/hooks/useWorkspace'
-import { fakeProjectsApi, mockFetch, sse, TEST_AGENT, TEST_USER } from '@tests/helpers/sse'
+import { custom, fakeProjectsApi, finished, mockFetch, TEST_AGENT, TEST_USER, text } from '@tests/helpers/sse'
 import { useDataStore } from '@/store/data'
 import { useSettingsStore } from '@/store/settings'
 import { WorkspaceRoutes } from '@/routes'
@@ -14,12 +14,14 @@ import { WorkspaceProvider } from '@/workspace/WorkspaceProvider'
 
 /**
  * Test agents covering every slot:
- *   tutor   – all defaults
- *   quiz    – its own display renderer
+ *   tutor   – default input; its `display` custom event opens an output-panel item
+ *   quiz    – the same, plus its own display renderer
  *   browser – its own panel (wide, with state), settings, and input that depends on config
  */
 vi.mock('@/agents', async () => {
   const { defineAgent } = await import('@/core/defineAgent')
+  const { outputParser, panelItem } = await import('@/core/customEvents')
+  const parse = outputParser(panelItem('display', { kind: 'markdown' }))
   const { Bot, Globe, GraduationCap } = await import('lucide-react')
   const Quiz = ({ item }: DisplayRendererProps<string>) => <p>quiz renderer: {item.data}</p>
   function BrowserPanel({ api }: PanelProps<{ voice: boolean }>) {
@@ -47,13 +49,12 @@ vi.mock('@/agents', async () => {
     )
   }
   const agents = [
-    defineAgent({ id: 'tutor', name: 'Tutor', icon: GraduationCap, endpoint: '/chat' }),
-    defineAgent({ id: 'quiz', name: 'Quizzer', icon: Bot, endpoint: '/quiz', output: { renderers: { quiz: Quiz } } }),
+    defineAgent({ id: 'tutor', name: 'Tutor', icon: GraduationCap, output: { parse } }),
+    defineAgent({ id: 'quiz', name: 'Quizzer', icon: Bot, output: { parse, renderers: { quiz: Quiz } } }),
     defineAgent<{ voice: boolean }>({
       id: 'browser',
       name: 'Browser',
       icon: Globe,
-      endpoint: '/browse',
       input: { capabilities: (c) => (c.voice ? { audio: {} } : {}) },
       output: { Panel: BrowserPanel, panelMode: 'wide' },
       config: { defaults: { voice: false }, Panel: Settings },
@@ -114,24 +115,24 @@ async function renderShell(chunks: string[] = []) {
 }
 
 describe('WorkspaceProvider', () => {
-  it('switching agents resets the chat and uses the new endpoint', async () => {
-    const { result, fetch } = await renderWorkspace([sse('token', { text: 'hi' }), sse('done', {})])
+  it("switching agents resets the chat and runs the new agent", async () => {
+    const { result, fetch } = await renderWorkspace([text('hi'), finished()])
     act(() => result.current.openAgent('a1'))
 
     await act(() => result.current.chat.send('hello'))
     expect(result.current.chat.messages).toHaveLength(2)
-    expect(fetch).toHaveBeenLastCalledWith('/api/v1/chat', expect.anything())
+    expect(fetch).toHaveBeenLastCalledWith('/api/v1/agents/a1/run', expect.anything())
 
     act(() => result.current.openAgent('a2'))
     expect(result.current.agent?.name).toBe('Quizzer')
     expect(result.current.chat.messages).toEqual([])
 
     await act(() => result.current.chat.send('again'))
-    expect(fetch).toHaveBeenLastCalledWith('/api/v1/quiz', expect.anything())
+    expect(fetch).toHaveBeenLastCalledWith('/api/v1/agents/a2/run', expect.anything())
   })
 
   it('opening the current agent again keeps the chat', async () => {
-    const { result } = await renderWorkspace([sse('token', { text: 'hi' }), sse('done', {})])
+    const { result } = await renderWorkspace([text('hi'), finished()])
     act(() => result.current.openAgent('a1'))
     await act(() => result.current.chat.send('hello'))
     act(() => result.current.openAgent('a1'))
@@ -140,8 +141,8 @@ describe('WorkspaceProvider', () => {
 
   it('a new display opens the panel; closeDisplay closes it', async () => {
     const { result } = await renderWorkspace([
-      sse('display', { id: 'q', kind: 'quiz', title: 'Q', data: 'x' }),
-      sse('done', {}),
+      custom('display', { id: 'q', kind: 'quiz', title: 'Q', data: 'x' }),
+      finished(),
     ])
     act(() => result.current.openAgent('a1'))
     await act(() => result.current.chat.send('go'))
@@ -218,7 +219,7 @@ describe('WorkspaceProvider', () => {
 
 describe('agent slots in the shell', () => {
   it("the default panel uses the agent's own renderer and can widen", async () => {
-    const { ws, user } = await renderShell([sse('display', { id: 'q', kind: 'quiz', title: 'Quiz', data: '2+2?' }), sse('done', {})])
+    const { ws, user } = await renderShell([custom('display', { id: 'q', kind: 'quiz', title: 'Quiz', data: '2+2?' }), finished()])
     act(() => ws().openAgent('a2'))
     await act(() => ws().chat.send('quiz me'))
     expect(screen.getByText('quiz renderer: 2+2?')).toBeInTheDocument()
@@ -230,7 +231,7 @@ describe('agent slots in the shell', () => {
   })
 
   it('a custom panel gets the panel API: state, send, displays, mode and close', async () => {
-    const { ws, user, fetch } = await renderShell([sse('token', { text: 'Summary' }), sse('done', {})])
+    const { ws, user, fetch } = await renderShell([text('Summary'), finished()])
     act(() => ws().openAgent('a3'))
 
     // A custom panel can be opened before any display exists, in its own default mode.
@@ -242,9 +243,12 @@ describe('agent slots in the shell', () => {
 
     await user.click(screen.getByRole('button', { name: 'ask' }))
     expect(await screen.findByText('Summary')).toBeInTheDocument()
-    expect(fetch).toHaveBeenLastCalledWith('/api/v1/browse', expect.objectContaining({
-      body: JSON.stringify({ messages: [{ role: 'user', content: 'summarise this page' }] }),
-    }))
+    const [url, init] = fetch.mock.lastCall!
+    expect(url).toBe('/api/v1/agents/a3/run')
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      threadId: 't1',
+      messages: [{ role: 'user', content: 'summarise this page' }],
+    })
 
     await user.click(screen.getByRole('button', { name: 'note' }))
     expect(screen.getByText('displays 1')).toBeInTheDocument()

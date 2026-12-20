@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.agents.registry import AgentSpec, sync_agent_registry
-from app.models import Agent, AgentRegistry
+from app.models import Agent, AgentRegistry, Thread
 from tests.conftest import NEW_USER
 
 URL = "/api/v1/agents"
@@ -72,6 +72,35 @@ def test_rename_and_delete(auth_client, project):
     assert auth_client.delete(f"{URL}/{agent['id']}").status_code == 204
     assert auth_client.get(f"{URL}/{agent['id']}").status_code == 404
     assert auth_client.get(f"/api/v1/projects/{project['id']}").json()["agent_ids"] == []
+
+
+def test_agent_is_created_with_one_thread(auth_client, project):
+    agent = add(auth_client, project["id"]).json()
+    assert len(agent["thread_ids"]) == 1
+    uuid.UUID(agent["thread_ids"][0])
+    assert auth_client.get(f"{URL}/{agent['id']}").json()["thread_ids"] == agent["thread_ids"]
+    assert auth_client.get(URL).json()[0]["thread_ids"] == agent["thread_ids"]
+    # A second agent gets its own thread.
+    other = add(auth_client, project["id"]).json()
+    assert other["thread_ids"] != agent["thread_ids"]
+
+
+async def thread_count(db_sessionmaker) -> int:
+    async with db_sessionmaker() as db:
+        return len(list(await db.scalars(select(Thread))))
+
+
+@pytest.mark.anyio
+async def test_threads_are_deleted_with_agent_and_project(auth_client, project, db_sessionmaker):
+    first = add(auth_client, project["id"]).json()
+    add(auth_client, project["id"])
+    assert await thread_count(db_sessionmaker) == 2
+
+    auth_client.delete(f"{URL}/{first['id']}")
+    assert await thread_count(db_sessionmaker) == 1
+
+    auth_client.delete(f"/api/v1/projects/{project['id']}")
+    assert await thread_count(db_sessionmaker) == 0
 
 
 def test_unknown_agent_is_404(auth_client):

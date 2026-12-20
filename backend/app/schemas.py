@@ -1,17 +1,7 @@
 import uuid
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
-
-
-class ChatMessage(BaseModel):
-    role: Literal["user", "assistant", "system"]
-    content: str
-
-
-class ChatRequest(BaseModel):
-    messages: list[ChatMessage] = Field(min_length=1)
 
 
 class RegisterRequest(BaseModel):
@@ -109,5 +99,7 @@ class AgentOut(BaseModel):
     project_id: uuid.UUID
     agent_key: str
     name: str
+    # The agent's conversations (AG-UI threadId), oldest first. One per agent for now.
+    thread_ids: list[uuid.UUID]
     created_at: datetime
     updated_at: datetime

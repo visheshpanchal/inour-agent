@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { EMPTY_CHAT, userMessage } from './chatState'
-import { streamAgent } from './transport'
+import { streamRun } from './transport'
 import type { AnyAgentProfile, ChatState, DisplayItem, UserInput } from './types'
+import type { UserAgent } from '@/types/project'
 
 interface Options {
   profile: AnyAgentProfile
+  /** The user's agent this chat runs (its id and thread); null when none is open. */
+  userAgent: UserAgent | null
   config: unknown
   /** Called for every display that is new or changed after an update. */
   onDisplay?: (item: DisplayItem) => void
@@ -17,9 +20,10 @@ const toInput = (input: string | Partial<UserInput>): UserInput =>
 
 /**
  * The generic chat engine: input.parse → transport → output.parse, for any agent profile.
+ * Each send is one AG-UI run of `userAgent` in its thread, with a new runId.
  * All state changes go through `commit`, so displays that appear or change are reported once.
  */
-export function useAgentChat({ profile, config, onDisplay }: Options) {
+export function useAgentChat({ profile, userAgent, config, onDisplay }: Options) {
   const [state, setState] = useState<ChatState>(EMPTY_CHAT)
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -27,10 +31,10 @@ export function useAgentChat({ profile, config, onDisplay }: Options) {
   const abortRef = useRef<AbortController | null>(null)
   const streamingRef = useRef(false)
   // The latest props, read when a send starts, so callbacks stay stable.
-  const live = useRef({ profile, config, onDisplay })
+  const live = useRef({ profile, userAgent, config, onDisplay })
   useEffect(() => {
-    live.current = { profile, config, onDisplay }
-  }, [profile, config, onDisplay])
+    live.current = { profile, userAgent, config, onDisplay }
+  }, [profile, userAgent, config, onDisplay])
 
   const commit = useCallback((fn: (s: ChatState) => ChatState) => {
     const prev = stateRef.current
@@ -48,7 +52,14 @@ export function useAgentChat({ profile, config, onDisplay }: Options) {
       const input = toInput(raw)
       if (streamingRef.current) return
       if (!input.text.trim() && !input.files.length && !input.audio) return
-      const { profile, config } = live.current
+      const { profile, userAgent, config } = live.current
+      if (!userAgent) return
+      // One conversation per agent for now: its first (and only) thread.
+      const threadId = userAgent.thread_ids[0]
+      if (!threadId) {
+        setError('This agent has no conversation yet. Reload and try again.')
+        return
+      }
 
       const history = stateRef.current.messages
       const user = userMessage(crypto.randomUUID(), input)
@@ -61,8 +72,14 @@ export function useAgentChat({ profile, config, onDisplay }: Options) {
       const controller = new AbortController()
       abortRef.current = controller
       try {
-        const body = await profile.input.parse(input, { history, config })
-        for await (const event of streamAgent(profile.endpoint, body, controller.signal)) {
+        const body = await profile.input.parse(input, {
+          history,
+          config,
+          threadId,
+          runId: crypto.randomUUID(),
+          userMessageId: user.id,
+        })
+        for await (const event of streamRun(userAgent.id, body, controller.signal)) {
           // Stopped or reset (e.g. another agent opened): drop events still on their way.
           if (controller.signal.aborted) break
           commit((s) => profile.output.parse(s, event, { messageId, config }))

@@ -71,7 +71,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setActiveDisplayId(item.id)
     setPanelOpen(true)
   }, [])
-  const chat = useAgentChat({ profile: agent ?? AGENTS[0], config, onDisplay })
+  const chat = useAgentChat({ profile: agent ?? AGENTS[0], userAgent: activeAgent, config, onDisplay })
   const { reset } = chat
 
   const newChat = useCallback(() => {
