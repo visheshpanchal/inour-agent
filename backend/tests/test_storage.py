@@ -192,3 +192,12 @@ def test_services_health_reports_failure(client, monkeypatch, failing):
     body = res.json()
     assert body["status"] == "degraded"
     assert body["services"][failing] == "error: ConnectionError"
+
+
+def test_services_health_includes_langfuse_when_enabled(client, monkeypatch):
+    _patch_checks(monkeypatch)
+    monkeypatch.setenv("LANGFUSE_ENABLED", "true")
+    monkeypatch.setattr("app.api.routes.check_langfuse", lambda: None)
+    res = client.get("/api/v1/health/services")
+    assert res.status_code == 200
+    assert res.json()["services"]["langfuse"] == "ok"

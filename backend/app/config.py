@@ -52,6 +52,13 @@ class Settings(BaseSettings):
     rustfs_bucket: str = "inour"
     rustfs_region: str = "us-east-1"
 
+    # Langfuse (LLM tracing). Defaults match `--profile langfuse` in docker-compose.dev.yml.
+    langfuse_enabled: bool = False
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    langfuse_base_url: str = "http://localhost:3000"
+    langfuse_environment: str = "development"
+
     def postgres_url(self, scheme: str) -> str:
         user = quote(self.postgres_user, safe="")
         password = quote(self.postgres_password, safe="")

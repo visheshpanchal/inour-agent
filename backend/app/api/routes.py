@@ -1,9 +1,12 @@
+import json
 from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
+from app.config import get_settings
+from app.observability import check_langfuse
 from app.storage.database import check_database
 from app.storage.object_store import check_object_store
 from app.storage.vector_store import check_qdrant
@@ -32,6 +35,8 @@ async def services_health() -> JSONResponse:
         "qdrant": await probe(check_qdrant),
         "rustfs": await probe(lambda: run_in_threadpool(check_object_store)),
     }
+    if get_settings().langfuse_enabled:
+        services["langfuse"] = await probe(lambda: run_in_threadpool(check_langfuse))
     healthy = all(status == "ok" for status in services.values())
     return JSONResponse(
         {"status": "ok" if healthy else "degraded", "services": services},
