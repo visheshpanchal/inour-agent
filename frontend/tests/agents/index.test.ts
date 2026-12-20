@@ -17,8 +17,7 @@ describe('agents registry', () => {
     expect(findAgent('does-not-exist')).toBeUndefined()
   })
 
-  it('tutor is text-only, talks to /chat and offers suggestions', () => {
-    expect(tutorAgent.endpoint).toBe('/chat')
+  it('tutor is text-only and offers suggestions', () => {
     expect(tutorAgent.input.capabilities).toEqual({})
     expect(tutorAgent.input.suggestions.length).toBeGreaterThan(0)
   })

@@ -46,6 +46,36 @@ export function upsertDisplay(state: ChatState, item: DisplayItem): ChatState {
   }
 }
 
+/**
+ * Appends text to a display whose `data` is a string (e.g. a streamed markdown item).
+ * An unknown id or non-string data leaves the state unchanged.
+ */
+export function appendToDisplay(state: ChatState, id: string, text: string): ChatState {
+  const item = state.displays.find((d) => d.id === id)
+  if (!item || typeof item.data !== 'string') return state
+  return upsertDisplay(state, { ...item, data: item.data + text })
+}
+
+/**
+ * Adds a custom part to a message, or replaces the custom part with the same `id`
+ * (e.g. a chat card that fills in while it streams).
+ */
+export function upsertPart(
+  state: ChatState,
+  messageId: string,
+  part: Extract<MessagePart, { type: 'custom' }> & { id: string },
+): ChatState {
+  return updateMessage(state, messageId, (m) => {
+    const exists = m.parts.some((p) => p.type === 'custom' && p.id === part.id)
+    return {
+      ...m,
+      parts: exists
+        ? m.parts.map((p) => (p.type === 'custom' && p.id === part.id ? part : p))
+        : [...m.parts, part],
+    }
+  })
+}
+
 export function removeDisplay(state: ChatState, id: string): ChatState {
   return {
     displays: state.displays.filter((d) => d.id !== id),

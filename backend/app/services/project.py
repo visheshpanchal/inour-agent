@@ -3,7 +3,7 @@ import uuid
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, Project, User
+from app.models import Agent, Project, Thread, User
 from app.schemas import ProjectCreate, ProjectUpdate
 
 
@@ -36,6 +36,8 @@ async def update_project(db: AsyncSession, project: Project, data: ProjectUpdate
 
 async def delete_project(db: AsyncSession, project: Project) -> None:
     # Explicit, so it does not depend on the database enforcing ON DELETE CASCADE.
+    agent_ids = select(Agent.id).where(Agent.project_id == project.id)
+    await db.execute(delete(Thread).where(Thread.agent_id.in_(agent_ids)))
     await db.execute(delete(Agent).where(Agent.project_id == project.id))
     await db.delete(project)
     await db.flush()

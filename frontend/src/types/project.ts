@@ -13,6 +13,8 @@ export interface UserAgent {
   project_id: string
   agent_key: string
   name: string
+  /** The agent's conversations (AG-UI threadId), oldest first. One per agent for now. */
+  thread_ids: string[]
   created_at: string
   updated_at: string
 }

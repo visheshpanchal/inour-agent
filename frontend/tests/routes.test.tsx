@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
-import { fakeProjectsApi, jsonResponse, mockFetch, sse, sseResponse, TEST_USER } from '@tests/helpers/sse'
+import { fakeProjectsApi, jsonResponse, mockFetch, finished, text, sseResponse, TEST_USER } from '@tests/helpers/sse'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -41,7 +41,7 @@ describe('routes', () => {
   })
 
   it('opening an agent puts it in the URL; Back returns Home with a fresh chat', async () => {
-    mockFetch([sse('token', { text: 'Hello!' }), sse('done', {})])
+    mockFetch([text('Hello!'), finished()])
     const user = openAt('/')
     const sidebar = await screen.findByRole('complementary')
     await user.click(await within(sidebar).findByRole('button', { name: 'Tutor' }))

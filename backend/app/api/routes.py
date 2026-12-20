@@ -1,14 +1,9 @@
-import json
 from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from sse_starlette.sse import EventSourceResponse
 
-from app.agents.tutor.tutor import stream_reply
-from app.auth.dependencies import CurrentUser
-from app.schemas import ChatRequest
 from app.storage.database import check_database
 from app.storage.object_store import check_object_store
 from app.storage.vector_store import check_qdrant
@@ -43,12 +38,3 @@ async def services_health() -> JSONResponse:
         status_code=200 if healthy else 503,
     )
 
-
-@router.post("/chat")
-async def chat(req: ChatRequest, _user: CurrentUser) -> EventSourceResponse:
-    async def events():
-        async for chunk in stream_reply(req.messages):
-            yield {"event": "token", "data": json.dumps({"text": chunk})}
-        yield {"event": "done", "data": "{}"}
-
-    return EventSourceResponse(events())

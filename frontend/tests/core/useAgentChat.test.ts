@@ -1,15 +1,41 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { Bot } from 'lucide-react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { EventType, type RunAgentInput } from '@ag-ui/core'
 import { addPart, upsertDisplay } from '@/core/chatState'
+import { isCustomEvent, outputParser, panelItem } from '@/core/customEvents'
 import { defaultOutputParse, defineAgent } from '@/core/defineAgent'
 import type { AgentEvent, AnyAgentProfile, DisplayItem, OutputParser } from '@/core/types'
 import { useAgentChat } from '@/core/useAgentChat'
+import type { UserAgent } from '@/types/project'
+import { TEST_AGENT } from '@tests/helpers/sse'
 
-const streamAgent = vi.hoisted(() => vi.fn())
-vi.mock('@/core/transport', () => ({ streamAgent }))
+const streamRun = vi.hoisted(() => vi.fn())
+vi.mock('@/core/transport', () => ({ streamRun }))
 
-const agent = defineAgent({ id: 'a', name: 'A', icon: Bot, endpoint: '/a' })
+const agent = defineAgent({ id: 'a', name: 'A', icon: Bot })
+/** An agent whose `display` custom events open output-panel items. */
+const panelAgent = defineAgent({
+  id: 'p',
+  name: 'P',
+  icon: Bot,
+  output: { parse: outputParser(panelItem('display', { kind: 'markdown' })) },
+})
+const userAgent: UserAgent = TEST_AGENT
+
+/** AG-UI events, as the transport yields them. */
+const text = (delta: string): AgentEvent => ({ type: EventType.TEXT_MESSAGE_CONTENT, messageId: 'srv', delta })
+const custom = (name: string, value: unknown): AgentEvent => ({ type: EventType.CUSTOM, name, value })
+const shown = (item: DisplayItem) => custom('display', item)
+
+/** The body the default input parser sends. */
+const run = (runId: string, messages: RunAgentInput['messages']): RunAgentInput => ({
+  threadId: 't1',
+  runId,
+  messages,
+  tools: [],
+  context: [],
+})
 
 function events(...evs: AgentEvent[]) {
   return async function* () {
@@ -21,8 +47,8 @@ function events(...evs: AgentEvent[]) {
 function controllable() {
   let release!: () => void
   const gate = new Promise<void>((r) => (release = r))
-  const impl = async function* (_e: string, _b: unknown, signal: AbortSignal) {
-    yield { type: 'text', text: 'partial' } as AgentEvent
+  const impl = async function* (_a: string, _b: unknown, signal: AbortSignal) {
+    yield text('partial')
     await Promise.race([
       gate,
       new Promise((_, rej) => signal.addEventListener('abort', () => rej(new Error('aborted')))),
@@ -34,8 +60,15 @@ function controllable() {
 const display = (id: string, title = id): DisplayItem => ({ id, kind: 'markdown', title, data: '' })
 const textOf = (parts: { type: string; text?: string }[]) => parts.map((p) => p.text ?? '').join('')
 
-function setup(profile: AnyAgentProfile = agent, config: unknown = {}, onDisplay = vi.fn()) {
-  return renderHook((props) => useAgentChat(props), { initialProps: { profile, config, onDisplay } })
+function setup(
+  profile: AnyAgentProfile = agent,
+  config: unknown = {},
+  onDisplay = vi.fn(),
+  agentRow: UserAgent | null = userAgent,
+) {
+  return renderHook((props) => useAgentChat(props), {
+    initialProps: { profile, userAgent: agentRow, config, onDisplay },
+  })
 }
 
 beforeEach(() => {
@@ -49,8 +82,8 @@ describe('useAgentChat', () => {
     expect(result.current).toMatchObject({ messages: [], displays: [], isStreaming: false, error: null })
   })
 
-  it('streams text into an assistant message via the default parsers', async () => {
-    streamAgent.mockImplementation(events({ type: 'text', text: 'Hel' }, { type: 'text', text: 'lo' }))
+  it("runs the user agent in its thread and streams text into an assistant message", async () => {
+    streamRun.mockImplementation(events(text('Hel'), text('lo')))
     const { result } = setup()
 
     await act(() => result.current.send('  hi  '))
@@ -59,44 +92,58 @@ describe('useAgentChat', () => {
       { id: 'id-1', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
       { id: 'id-2', role: 'assistant', parts: [{ type: 'text', text: 'Hello' }] },
     ])
-    expect(streamAgent).toHaveBeenCalledWith(
-      '/a',
-      { messages: [{ role: 'user', content: 'hi' }] },
+    expect(streamRun).toHaveBeenCalledWith(
+      'a1',
+      run('id-3', [{ id: 'id-1', role: 'user', content: 'hi' }]),
       expect.any(AbortSignal),
     )
   })
 
-  it('sends the text history on later turns', async () => {
-    streamAgent.mockImplementation(events({ type: 'text', text: 'A1' }))
+  it('sends the text history with a new runId on later turns, in the same thread', async () => {
+    streamRun.mockImplementation(events(text('A1')))
     const { result } = setup()
     await act(() => result.current.send('Q1'))
-    streamAgent.mockImplementation(events({ type: 'text', text: 'A2' }))
+    streamRun.mockImplementation(events(text('A2')))
     await act(() => result.current.send({ text: 'Q2' }))
 
-    expect(streamAgent).toHaveBeenLastCalledWith(
-      '/a',
-      {
-        messages: [
-          { role: 'user', content: 'Q1' },
-          { role: 'assistant', content: 'A1' },
-          { role: 'user', content: 'Q2' },
-        ],
-      },
+    expect(streamRun).toHaveBeenLastCalledWith(
+      'a1',
+      run('id-6', [
+        { id: 'id-1', role: 'user', content: 'Q1' },
+        { id: 'id-2', role: 'assistant', content: 'A1' },
+        { id: 'id-4', role: 'user', content: 'Q2' },
+      ]),
       expect.any(AbortSignal),
     )
   })
 
-  it("uses the profile's input parser with the history and config", async () => {
-    streamAgent.mockImplementation(events())
-    const parse = vi.fn(async () => ({ custom: true }))
-    const profile = defineAgent({ id: 'p', name: 'P', icon: Bot, endpoint: '/p', input: { parse } })
+  it('does nothing without a user agent, and reports an agent without a thread', async () => {
+    const none = setup(agent, {}, vi.fn(), null)
+    await act(() => none.result.current.send('hi'))
+    expect(none.result.current.messages).toEqual([])
+
+    const threadless = setup(agent, {}, vi.fn(), { ...userAgent, thread_ids: [] })
+    await act(() => threadless.result.current.send('hi'))
+    expect(threadless.result.current.error).toMatch('no conversation')
+    expect(threadless.result.current.messages).toEqual([])
+    expect(streamRun).not.toHaveBeenCalled()
+  })
+
+  it("uses the profile's input parser with the history, config and run ids", async () => {
+    streamRun.mockImplementation(events())
+    const body = { ...run('r', []), forwardedProps: { level: 2 } }
+    const parse = vi.fn(async () => body)
+    const profile = defineAgent({ id: 'p', name: 'P', icon: Bot, input: { parse } })
     const { result } = setup(profile, { level: 2 })
 
     const file = new File(['x'], 'a.pdf', { type: 'application/pdf' })
     await act(() => result.current.send({ files: [file] }))
 
-    expect(parse).toHaveBeenCalledWith({ text: '', files: [file], audio: null }, { history: [], config: { level: 2 } })
-    expect(streamAgent).toHaveBeenCalledWith('/p', { custom: true }, expect.any(AbortSignal))
+    expect(parse).toHaveBeenCalledWith(
+      { text: '', files: [file], audio: null },
+      { history: [], config: { level: 2 }, threadId: 't1', runId: 'id-3', userMessageId: 'id-1' },
+    )
+    expect(streamRun).toHaveBeenCalledWith('a1', body, expect.any(AbortSignal))
     expect(result.current.messages[0].parts).toEqual([
       { type: 'file', name: 'a.pdf', size: 1, mime: 'application/pdf' },
     ])
@@ -104,13 +151,11 @@ describe('useAgentChat', () => {
 
   it("uses the profile's output parser for custom events", async () => {
     const parse: OutputParser<unknown> = (state, event, ctx) =>
-      event.type === 'custom' && event.name === 'score'
-        ? addPart(state, ctx.messageId, { type: 'custom', name: 'score', data: event.data })
+      isCustomEvent(event, 'score')
+        ? addPart(state, ctx.messageId, { type: 'custom', name: 'score', data: event.value })
         : defaultOutputParse(state, event, ctx)
-    const profile = defineAgent({ id: 'p', name: 'P', icon: Bot, endpoint: '/p', output: { parse } })
-    streamAgent.mockImplementation(
-      events({ type: 'text', text: 'Done' }, { type: 'custom', name: 'score', data: 9 }, { type: 'custom', name: 'x', data: 0 }),
-    )
+    const profile = defineAgent({ id: 'p', name: 'P', icon: Bot, output: { parse } })
+    streamRun.mockImplementation(events(text('Done'), custom('score', 9), custom('x', 0)))
     const { result } = setup(profile)
     await act(() => result.current.send('go'))
     expect(result.current.messages[1].parts).toEqual([
@@ -123,12 +168,12 @@ describe('useAgentChat', () => {
     const { result } = setup()
     await act(() => result.current.send('   '))
     await act(() => result.current.send({}))
-    expect(streamAgent).not.toHaveBeenCalled()
+    expect(streamRun).not.toHaveBeenCalled()
   })
 
   it('ignores sends while a reply is streaming', async () => {
     const s = controllable()
-    streamAgent.mockImplementation(s.impl)
+    streamRun.mockImplementation(s.impl)
     const { result } = setup()
 
     let first!: Promise<void>
@@ -137,7 +182,7 @@ describe('useAgentChat', () => {
     })
     await waitFor(() => expect(result.current.isStreaming).toBe(true))
     await act(() => result.current.send('two'))
-    expect(streamAgent).toHaveBeenCalledTimes(1)
+    expect(streamRun).toHaveBeenCalledTimes(1)
 
     s.release()
     await act(() => first)
@@ -147,14 +192,8 @@ describe('useAgentChat', () => {
   it('adds displays, updates them in place, links them once and reports each change', async () => {
     const onDisplay = vi.fn()
     const v2 = { ...display('a', 'A v2'), data: 'new' }
-    streamAgent.mockImplementation(
-      events(
-        { type: 'display', item: display('a', 'A') },
-        { type: 'display', item: display('b') },
-        { type: 'display', item: v2 },
-      ),
-    )
-    const { result } = setup(agent, {}, onDisplay)
+    streamRun.mockImplementation(events(shown(display('a', 'A')), shown(display('b')), shown(v2)))
+    const { result } = setup(panelAgent, {}, onDisplay)
     await act(() => result.current.send('go'))
 
     expect(result.current.displays).toEqual([v2, display('b')])
@@ -178,11 +217,11 @@ describe('useAgentChat', () => {
   it('uses the latest callbacks and config', async () => {
     const first = vi.fn()
     const second = vi.fn()
-    const parse = vi.fn(() => ({}))
-    const profile = defineAgent({ id: 'p', name: 'P', icon: Bot, endpoint: '/p', input: { parse } })
-    streamAgent.mockImplementation(events({ type: 'display', item: display('x') }))
+    const parse = vi.fn(() => run('r', []))
+    const profile = defineAgent({ ...panelAgent, input: { parse } })
+    streamRun.mockImplementation(events(shown(display('x'))))
     const { result, rerender } = setup(profile, { v: 1 }, first)
-    rerender({ profile, config: { v: 2 }, onDisplay: second })
+    rerender({ profile, userAgent, config: { v: 2 }, onDisplay: second })
 
     await act(() => result.current.send('go'))
     expect(first).not.toHaveBeenCalled()
@@ -197,12 +236,12 @@ describe('useAgentChat', () => {
     expect(result.current.error).toBe('This agent cannot send attachments.')
     expect(result.current.messages.map((m) => m.role)).toEqual(['user'])
     expect(result.current.isStreaming).toBe(false)
-    expect(streamAgent).not.toHaveBeenCalled()
+    expect(streamRun).not.toHaveBeenCalled()
   })
 
   it('keeps a partial reply when the stream fails midway', async () => {
-    streamAgent.mockImplementation(async function* () {
-      yield { type: 'text', text: 'part' }
+    streamRun.mockImplementation(async function* () {
+      yield text('part')
       throw 'not an Error'
     })
     const { result } = setup()
@@ -213,20 +252,20 @@ describe('useAgentChat', () => {
 
   it('clears the previous error on the next send', async () => {
     // oxlint-disable-next-line require-yield -- a stream that fails before yielding
-    streamAgent.mockImplementationOnce(async function* () {
+    streamRun.mockImplementationOnce(async function* () {
       throw new Error('boom')
     })
     const { result } = setup()
     await act(() => result.current.send('a'))
     expect(result.current.error).toBe('boom')
 
-    streamAgent.mockImplementation(events({ type: 'text', text: 'ok' }))
+    streamRun.mockImplementation(events(text('ok')))
     await act(() => result.current.send('b'))
     expect(result.current.error).toBeNull()
   })
 
   it('stop() aborts without an error and keeps the partial reply', async () => {
-    streamAgent.mockImplementation(controllable().impl)
+    streamRun.mockImplementation(controllable().impl)
     const { result } = setup()
 
     let pending!: Promise<void>
@@ -250,13 +289,13 @@ describe('useAgentChat', () => {
     // A stream that ignores the abort signal: the engine itself must stop listening.
     let release!: () => void
     const gate = new Promise<void>((r) => (release = r))
-    streamAgent.mockImplementation(async function* () {
-      yield { type: 'text', text: 'old' } as AgentEvent
+    streamRun.mockImplementation(async function* () {
+      yield text('old')
       await gate
-      yield { type: 'display', item: display('late') } as AgentEvent
+      yield shown(display('late'))
     })
     const onDisplay = vi.fn()
-    const { result } = setup(agent, {}, onDisplay)
+    const { result } = setup(panelAgent, {}, onDisplay)
 
     let sending!: Promise<void>
     act(() => {
@@ -274,8 +313,8 @@ describe('useAgentChat', () => {
   })
 
   it('reset() clears messages, displays and errors', async () => {
-    streamAgent.mockImplementation(events({ type: 'text', text: 'x' }, { type: 'display', item: display('d') }))
-    const { result } = setup()
+    streamRun.mockImplementation(events(text('x'), shown(display('d'))))
+    const { result } = setup(panelAgent)
     await act(() => result.current.send('hi'))
     act(() => result.current.reset())
     expect(result.current).toMatchObject({ messages: [], displays: [], error: null })

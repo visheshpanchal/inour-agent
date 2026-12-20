@@ -29,7 +29,7 @@ class AgentRegistry(Base):
 
 
 class Agent(Base):
-    """An agent a user added to one of their projects. Chat history will hang off this."""
+    """An agent a user added to one of their projects. Its conversations are `threads`."""
 
     __tablename__ = "agents"
 
@@ -55,3 +55,15 @@ class Agent(Base):
     )
 
     project: Mapped[Project] = relationship(back_populates="agents")
+    # Deleted with the agent (ORM cascade here, ON DELETE CASCADE in the database).
+    threads: Mapped[list["Thread"]] = relationship(  # noqa: F821
+        back_populates="agent",
+        lazy="selectin",
+        order_by="Thread.created_at",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    @property
+    def thread_ids(self) -> list[uuid.UUID]:
+        return [t.id for t in self.threads]

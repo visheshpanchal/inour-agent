@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.agents.registry import sync_agent_registry
 from app.api.agents import router as agents_router
+from app.api.agui import router as agui_router
 from app.api.auth import router as auth_router
 from app.api.projects import router as projects_router
 from app.api.routes import router
@@ -53,3 +54,4 @@ app.include_router(router, prefix=API_PREFIX)
 app.include_router(auth_router, prefix=API_PREFIX)
 app.include_router(projects_router, prefix=API_PREFIX)
 app.include_router(agents_router, prefix=API_PREFIX)
+app.include_router(agui_router, prefix=API_PREFIX)

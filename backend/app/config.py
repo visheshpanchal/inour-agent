@@ -3,7 +3,7 @@ from urllib.parse import quote
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Every HTTP route is served under this prefix, e.g. http://localhost:8000/api/v1/chat
+# Every HTTP route is served under this prefix, e.g. http://localhost:8000/api/v1/health
 API_PREFIX = "/api/v1"
 
 

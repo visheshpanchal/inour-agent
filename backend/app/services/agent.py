@@ -3,7 +3,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Agent, AgentRegistry, Project, User
+from app.models import Agent, AgentRegistry, Project, Thread, User
 from app.schemas import AgentCreate, AgentUpdate
 
 
@@ -44,6 +44,8 @@ async def create_agent(
         registry_id=entry.id,
         agent_key=entry.agent_key,
         name=data.name or entry.name,
+        # Every agent starts with one conversation. Multiple threads per agent come later.
+        threads=[Thread()],
     )
     db.add(agent)
     await db.flush()

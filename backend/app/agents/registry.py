@@ -5,11 +5,13 @@
 (that is managed in the database) and never deletes rows.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agents.tutor import protocol as tutor_protocol
+from app.agui import Runner
 from app.models import AgentRegistry
 
 
@@ -18,11 +20,18 @@ class AgentSpec:
     agent_key: str
     name: str
     description: str = ""
+    # The agent's AG-UI emitter (its protocol.py `run`), behind POST /agents/{id}/run.
+    # None: the agent cannot be run yet.
+    runner: Runner | None = field(default=None, compare=False, repr=False)
 
 
 AGENT_SPECS: tuple[AgentSpec, ...] = (
-    AgentSpec("tutor", "Tutor", "Agent for learning any task."),
+    AgentSpec("tutor", "Tutor", "Agent for learning any task.", runner=tutor_protocol.run),
 )
+
+
+def get_runner(agent_key: str, specs: tuple[AgentSpec, ...] = AGENT_SPECS) -> Runner | None:
+    return next((s.runner for s in specs if s.agent_key == agent_key), None)
 
 
 async def sync_agent_registry(db: AsyncSession, specs: tuple[AgentSpec, ...] = AGENT_SPECS) -> None:

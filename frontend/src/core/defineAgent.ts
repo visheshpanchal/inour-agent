@@ -1,38 +1,57 @@
-import { messageText, showDisplay, appendText } from './chatState'
+import { EventType, type Message as AguiMessage } from '@ag-ui/core'
+import { appendText, messageText } from './chatState'
 import type {
   AgentProfile,
   InputCapabilities,
   InputParser,
+  Message,
   OutputParser,
 } from './types'
 
 /**
- * Default request body: `{ messages: [{ role, content }] }` with the whole text history.
- * Agents that accept files or audio must bring their own parser.
+ * The chat history as AG-UI messages: each message's chat text, keeping its id.
+ * Display chips and custom parts are not chat text, so they are never sent back to the agent.
+ * Messages without text (e.g. a reply that only opened a display) are left out.
  */
-export const defaultInputParse: InputParser<unknown> = (input, { history }) => {
+export function toAguiMessages(history: Message[]): AguiMessage[] {
+  return history.flatMap((m) => {
+    const content = messageText(m)
+    return content ? [{ id: m.id, role: m.role, content }] : []
+  })
+}
+
+/**
+ * Default request body (AG-UI RunAgentInput): the text history plus the new user message.
+ * Agents that accept files or audio, or send `forwardedProps`, bring their own parser
+ * (they can call this one and add to its result).
+ */
+export const defaultInputParse: InputParser<unknown> = (input, ctx) => {
   if (input.files.length || input.audio) {
     throw new Error('This agent cannot send attachments.')
   }
-  const messages = history
-    .map((m) => ({ role: m.role, content: messageText(m) }))
-    .filter((m) => m.content)
-  return { messages: [...messages, { role: 'user', content: input.text.trim() }] }
-}
-
-/** Default output: text streams into the message, displays open in the panel. */
-export const defaultOutputParse: OutputParser<unknown> = (state, event, { messageId }) => {
-  switch (event.type) {
-    case 'text':
-      return appendText(state, messageId, event.text)
-    case 'display':
-      return showDisplay(state, messageId, event.item)
-    default:
-      return state
+  return {
+    threadId: ctx.threadId,
+    runId: ctx.runId,
+    messages: [
+      ...toAguiMessages(ctx.history),
+      { id: ctx.userMessageId, role: 'user', content: input.text.trim() },
+    ],
+    tools: [],
+    context: [],
   }
 }
 
-type DeepPartialProfile<TConfig> = Pick<AgentProfile<TConfig>, 'id' | 'name' | 'icon' | 'endpoint'> & {
+/**
+ * Default output: TEXT_MESSAGE_CONTENT streams into the assistant message (chat panel).
+ * Custom events are the agent's own: its parser routes them (to the chat or the output panel)
+ * and falls back to this one for everything else, which is ignored.
+ */
+export const defaultOutputParse: OutputParser<unknown> = (state, event, { messageId }) => {
+  if (event.type === EventType.TEXT_MESSAGE_CONTENT) return appendText(state, messageId, event.delta)
+  return state
+}
+
+type DeepPartialProfile<TConfig> = Pick<AgentProfile<TConfig>, 'id' | 'name' | 'icon'> & {
   description?: string
   input?: Partial<AgentProfile<TConfig>['input']>
   output?: Partial<AgentProfile<TConfig>['output']>

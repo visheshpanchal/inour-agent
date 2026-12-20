@@ -1,8 +1,18 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fakeProjectsApi, jsonResponse, mockFetch, sse } from '@tests/helpers/sse'
+import { custom, fakeProjectsApi, finished, jsonResponse, mockFetch, text } from '@tests/helpers/sse'
 import App from '@/App'
+
+// The real tutor has no custom events yet: give it a `display` event that opens an
+// output-panel item, so these tests can drive the panel.
+vi.mock('@/agents', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/agents')>()
+  const { outputParser, panelItem } = await import('@/core/customEvents')
+  const parse = outputParser(panelItem('display', { kind: 'markdown' }))
+  const agents = real.AGENTS.map((a) => ({ ...a, output: { ...a.output, parse } }))
+  return { AGENTS: agents, findAgent: (id: string) => agents.find((a) => a.id === id) }
+})
 
 // Signed in by default (see mockFetch); tests that stream a reply stub fetch again.
 beforeEach(() => {
@@ -43,18 +53,18 @@ describe('App (integration)', () => {
   })
 
   it('streams a reply when a suggestion is picked', async () => {
-    const fetch = mockFetch([sse('token', { text: 'Recursion is ' }), sse('token', { text: 'self-reference.' }), sse('done', {})])
+    const fetch = mockFetch([text('Recursion is '), text('self-reference.'), finished()])
     await renderApp()
 
     await userEvent.click(screen.getByText('Explain recursion like I am 12'))
 
     expect(await screen.findByText('Recursion is self-reference.')).toBeInTheDocument()
-    expect(fetch).toHaveBeenCalledWith('/api/v1/chat', expect.objectContaining({ method: 'POST' }))
+    expect(fetch).toHaveBeenCalledWith('/api/v1/agents/a1/run', expect.objectContaining({ method: 'POST' }))
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
   })
 
   it('opens displays in the side panel, switches tabs, closes and reopens it', async () => {
-    mockFetch([sse('token', { text: 'See the panel.' }), sse('display', notes), sse('display', code), sse('done', {})])
+    mockFetch([text('See the panel.'), custom('display', notes), custom('display', code), finished()])
     const user = userEvent.setup()
     await renderApp()
 
@@ -83,7 +93,7 @@ describe('App (integration)', () => {
   })
 
   it('renders html displays full-bleed in an iframe', async () => {
-    mockFetch([sse('display', page), sse('done', {})])
+    mockFetch([custom('display', page), finished()])
     await renderApp()
     await userEvent.type(screen.getByRole('textbox'), 'show me{Enter}')
     expect(await screen.findByTitle('Demo')).toHaveAttribute('sandbox', 'allow-scripts')
@@ -97,7 +107,7 @@ describe('App (integration)', () => {
   })
 
   it('New chat clears the conversation and the panel', async () => {
-    mockFetch([sse('token', { text: 'Answer' }), sse('display', notes), sse('done', {})])
+    mockFetch([text('Answer'), custom('display', notes), finished()])
     const user = userEvent.setup()
     await renderApp()
     await user.type(screen.getByRole('textbox'), 'hi{Enter}')
@@ -131,7 +141,7 @@ describe('App (integration)', () => {
 
   it('opens the sidebar by default on desktop; re-opening the agent keeps the chat', async () => {
     vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList)
-    mockFetch([sse('token', { text: 'Reply' }), sse('done', {})])
+    mockFetch([text('Reply'), finished()])
     const user = userEvent.setup()
     await renderApp()
 
